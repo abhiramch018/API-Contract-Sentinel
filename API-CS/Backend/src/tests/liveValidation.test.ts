@@ -931,6 +931,7 @@ describe("live validation API", () => {
 
   it("preserves the health endpoint", async () => {
     const result = await request(app).get("/api/health");
-    expect(result.status).toBe(200);
+    expect(result.status).toBe(503);
+    expect(result.body.database.status).toBe("disconnected");
   });
 });

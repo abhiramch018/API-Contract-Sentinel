@@ -4,24 +4,42 @@ import cors from "cors";
 import helmet from "helmet";
 import openApiRoutes from "./routes/openApiRoutes";
 import liveValidationRoutes from "./routes/liveValidationRoutes";
+import aiExplanationRoutes from "./routes/aiExplanationRoutes";
+import { createAnalysisRouter } from "./routes/analysisRoutes";
 import requestErrorHandler from "./middleware/requestErrorHandler";
+import { mongoConnection } from "./database/mongoConnection";
+import type { createAnalysisService } from "./services/analysis/analysisService";
 
-const app = express();
+export interface AppOptions {
+  isDatabaseConnected?: () => boolean;
+  analysisService?: ReturnType<typeof createAnalysisService>;
+}
 
-app.use(helmet());
-app.use("/api/live-validation", liveValidationRoutes);
-app.use(cors());
-app.use(express.json({ limit: "2mb" }));
+export function createApp(options: AppOptions = {}) {
+  const app = express();
+  const isDatabaseConnected = options.isDatabaseConnected ?? mongoConnection.isConnected;
 
-app.get("/api/health", (_req, res) => {
-  res.status(200).json({
-    success: true,
-    message: "API Contract Sentinel backend is running",
-    timestamp: new Date().toISOString(),
+  app.use(helmet());
+  app.use("/api/live-validation", liveValidationRoutes);
+  app.use("/api/ai-explanations", aiExplanationRoutes);
+  app.use("/api/analyses", createAnalysisRouter(options.analysisService));
+  app.use(cors());
+  app.use(express.json({ limit: "2mb" }));
+
+  app.get("/api/health", (_req, res) => {
+    const databaseConnected = isDatabaseConnected();
+    return res.status(databaseConnected ? 200 : 503).json({
+      success: databaseConnected,
+      server: { status: "available" },
+      database: { status: databaseConnected ? "connected" : "disconnected" },
+      timestamp: new Date().toISOString(),
+    });
   });
-});
 
-app.use("/api/openapi", openApiRoutes);
-app.use(requestErrorHandler);
+  app.use("/api/openapi", openApiRoutes);
+  app.use(requestErrorHandler);
 
-export default app;
+  return app;
+}
+
+export default createApp();

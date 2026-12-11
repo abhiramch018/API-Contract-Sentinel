@@ -1,6 +1,7 @@
 import request from "supertest";
 import { describe, expect, it } from "vitest";
 import app from "../app";
+import { createApp } from "../app";
 import {
   OpenApiValidationError,
 } from "../types/openapi";
@@ -326,7 +327,16 @@ describe("OpenAPI validation endpoint", () => {
   it("preserves the health endpoint", async () => {
     const response = await request(app).get("/api/health");
 
-    expect(response.status).toBe(200);
-    expect(response.body.success).toBe(true);
+    expect(response.status).toBe(503);
+    expect(response.body).toMatchObject({
+      success: false,
+      server: { status: "available" },
+      database: { status: "disconnected" },
+    });
+
+    const readyApp = createApp({ isDatabaseConnected: () => true });
+    const readyResponse = await request(readyApp).get("/api/health");
+    expect(readyResponse.status).toBe(200);
+    expect(readyResponse.body.database.status).toBe("connected");
   });
 });
