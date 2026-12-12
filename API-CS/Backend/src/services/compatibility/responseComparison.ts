@@ -1,6 +1,8 @@
 import { addDiagnostic, addFinding } from "./comparisonContext";
 import { COMPATIBILITY_RULES } from "./constants";
 import {
+  appendJsonPointer,
+  encodeJsonPointer,
   findMatchingMediaTypes,
   findMatchingResponseStatus,
   getRecord,
@@ -18,8 +20,9 @@ function resolveResponse(
   path: string,
   method: HttpMethod,
   statusCode: string,
-): RecordValue | undefined {
-  const result = resolveDocumentReference(candidate, document);
+  sourcePointer: string,
+): { value: RecordValue; pointer?: string } | undefined {
+  const result = resolveDocumentReference(candidate, document, sourcePointer);
   if (result.kind !== "resolved") {
     addDiagnostic(context, {
       code:
@@ -53,21 +56,24 @@ function resolveResponse(
     });
     return undefined;
   }
-  return result.value;
+  return {
+    value: result.value,
+    ...(result.pointer !== undefined ? { pointer: result.pointer } : {}),
+  };
 }
 
 function compareResponseContent(
-  oldResponse: RecordValue,
-  newResponse: RecordValue,
+  oldResponse: { value: RecordValue; pointer?: string },
+  newResponse: { value: RecordValue; pointer?: string },
   context: ComparisonContext,
   path: string,
   method: HttpMethod,
   statusCode: string,
 ): void {
-  const oldContent = getRecord(oldResponse.content);
-  const newContent = getRecord(newResponse.content);
+  const oldContent = getRecord(oldResponse.value.content);
+  const newContent = getRecord(newResponse.value.content);
 
-  if (oldResponse.content !== undefined && !oldContent) {
+  if (oldResponse.value.content !== undefined && !oldContent) {
     addDiagnostic(context, {
       code: "UNANALYZED_RESPONSE_CHANGE",
       path,
@@ -77,7 +83,7 @@ function compareResponseContent(
       message: "The previous response content is malformed.",
     });
   }
-  if (newResponse.content !== undefined && !newContent) {
+  if (newResponse.value.content !== undefined && !newContent) {
     addDiagnostic(context, {
       code: "UNANALYZED_RESPONSE_CHANGE",
       path,
@@ -94,6 +100,11 @@ function compareResponseContent(
         ? findMatchingMediaTypes(oldMediaType, newContent, "response")
         : [];
       if (newMediaTypes.length === 0 || !newContent) {
+        const oldMediaPointer = appendJsonPointer(
+          oldResponse.pointer,
+          "content",
+          oldMediaType,
+        );
         addFinding(context, {
           code: COMPATIBILITY_RULES.RESPONSE_MEDIA_TYPE_REMOVED,
           path,
@@ -103,6 +114,13 @@ function compareResponseContent(
           mediaType: oldMediaType,
           oldValue: oldMediaType,
           newValue: null,
+          ...(oldMediaPointer
+            ? {
+                sourceLocation: {
+                  oldJsonPointer: oldMediaPointer,
+                },
+              }
+            : {}),
           description: `Response media type '${oldMediaType}' was removed for status '${statusCode}'.`,
         });
         continue;
@@ -121,6 +139,18 @@ function compareResponseContent(
             location: "response",
             responseStatusCode: statusCode,
             mediaType: newMediaType,
+            oldSourcePointer: appendJsonPointer(
+              oldResponse.pointer,
+              "content",
+              oldMediaType,
+              "schema",
+            ),
+            newSourcePointer: appendJsonPointer(
+              newResponse.pointer,
+              "content",
+              newMediaType,
+              "schema",
+            ),
           });
         } else if (oldSchema !== newSchema) {
           addDiagnostic(context, {
@@ -137,8 +167,8 @@ function compareResponseContent(
     }
   }
 
-  const oldHeaders = getRecord(oldResponse.headers);
-  const newHeaders = getRecord(newResponse.headers);
+  const oldHeaders = getRecord(oldResponse.value.headers);
+  const newHeaders = getRecord(newResponse.value.headers);
   if (stableSerialize(oldHeaders ?? {}) !== stableSerialize(newHeaders ?? {})) {
     addDiagnostic(context, {
       code: "UNANALYZED_RESPONSE_CHANGE",
@@ -158,6 +188,7 @@ export function compareResponses(
   oldOperation: RecordValue,
   newOperation: RecordValue,
 ): void {
+  const operationPointer = encodeJsonPointer(["paths", path, method]);
   const oldResponses = getRecord(oldOperation.responses);
   const newResponses = getRecord(newOperation.responses);
 
@@ -195,6 +226,13 @@ export function compareResponses(
         responseStatusCode: oldStatusCode,
         oldValue: oldStatusCode,
         newValue: null,
+        sourceLocation: {
+          oldJsonPointer: appendJsonPointer(
+            operationPointer,
+            "responses",
+            oldStatusCode,
+          ),
+        },
         description: `Response status '${oldStatusCode}' was removed.`,
       });
       continue;
@@ -207,6 +245,7 @@ export function compareResponses(
       path,
       method,
       oldStatusCode,
+      appendJsonPointer(operationPointer, "responses", oldStatusCode),
     );
     const newResponse = resolveResponse(
       newResponses[newStatusCode],
@@ -215,6 +254,7 @@ export function compareResponses(
       path,
       method,
       oldStatusCode,
+      appendJsonPointer(operationPointer, "responses", newStatusCode),
     );
     if (!oldResponse || !newResponse) continue;
 

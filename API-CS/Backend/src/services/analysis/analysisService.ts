@@ -6,14 +6,12 @@ import {
 } from "../consumer-impact/consumerImpactEngine";
 import { ConsumerManifestValidationError } from "../consumer-impact/types";
 import type { ConsumerImpactReport } from "../consumer-impact/types";
-import { generateAiExplanation } from "../ai-explanations/explanationService";
-import { AiExplanationError } from "../ai-explanations/aiErrors";
-import type { AiExplanationReport } from "../ai-explanations/types";
 import { OpenApiValidationError } from "../../types/openapi";
 import { parseOpenApiSpecification } from "../openapi/openApiParser";
 import { analysisRepository } from "../../repositories/analysisRepository";
 import { AnalysisError } from "./analysisErrors";
 import { parseAnalysisCreateRequest, parseAnalysisId, parseAnalysisListQuery } from "./analysisRequestSchema";
+import { buildFindingExplanations } from "./findingExplanations";
 import type {
   AnalysisCreateResponse,
   AnalysisListResponse,
@@ -26,10 +24,6 @@ import type {
 
 export interface AnalysisServiceDependencies {
   repository: AnalysisRepository;
-  generateExplanation?: (input: {
-    compatibilityReport: CompatibilityReport;
-    consumerImpactReport: ConsumerImpactReport;
-  }) => Promise<AiExplanationReport>;
 }
 
 function safeSpecificationDetails(
@@ -56,40 +50,6 @@ async function validateSpecification(
       safeSpecificationDetails(field, error),
     );
   }
-}
-
-function aiFailureStatus(error: unknown): AnalysisPersistenceInput["aiStatus"] {
-  if (error instanceof AiExplanationError) {
-    if (error.code === "AI_PROVIDER_DISABLED") return "DISABLED";
-    if ([
-      "AI_CONFIGURATION_INVALID",
-      "AI_AUTHENTICATION_FAILED",
-      "AI_AUTHORIZATION_FAILED",
-      "AI_RATE_LIMITED",
-      "AI_QUOTA_EXCEEDED",
-      "AI_MODEL_UNAVAILABLE",
-      "AI_PROVIDER_UNAVAILABLE",
-      "AI_REQUEST_TIMEOUT",
-      "AI_REQUEST_ABORTED",
-      "AI_NETWORK_FAILURE",
-    ].includes(error.code)) {
-      return "UNAVAILABLE";
-    }
-  }
-  return "FAILED";
-}
-
-function aiFailureDiagnostic(error: unknown): { code: string; message: string } {
-  if (error instanceof AiExplanationError) {
-    return {
-      code: error.code,
-      message: error.message.slice(0, 1_000),
-    };
-  }
-  return {
-    code: "AI_GENERATION_FAILED",
-    message: "The AI explanation could not be generated.",
-  };
 }
 
 function buildSummary(
@@ -126,9 +86,7 @@ function createResponse(record: AnalysisRecord): AnalysisCreateResponse {
     summary: record.summary,
     compatibilityReport: record.compatibilityReport,
     consumerImpactReport: record.consumerImpactReport,
-    ...(record.aiExplanation ? { aiExplanation: record.aiExplanation } : {}),
-    aiStatus: record.aiStatus,
-    aiDiagnostics: record.aiDiagnostics,
+    findingExplanations: record.findingExplanations,
     createdAt: record.createdAt,
   };
 }
@@ -136,8 +94,6 @@ function createResponse(record: AnalysisRecord): AnalysisCreateResponse {
 export function createAnalysisService(
   dependencies: AnalysisServiceDependencies = { repository: analysisRepository },
 ) {
-  const generateExplanation = dependencies.generateExplanation ?? generateAiExplanation;
-
   return {
     async create(input: unknown): Promise<AnalysisCreateResponse> {
       const request = parseAnalysisCreateRequest(input);
@@ -182,30 +138,15 @@ export function createAnalysisService(
         compatibilityReport,
         consumerImpactReport,
       );
-
-      let aiExplanation: AiExplanationReport | undefined;
-      let aiStatus: AnalysisPersistenceInput["aiStatus"] = "DISABLED";
-      let aiDiagnostics: AnalysisPersistenceInput["aiDiagnostics"] = [];
-      try {
-        aiExplanation = await generateExplanation({
-          compatibilityReport,
-          consumerImpactReport,
-        });
-        aiStatus = "GENERATED";
-      } catch (error) {
-        aiStatus = aiFailureStatus(error);
-        aiDiagnostics = [aiFailureDiagnostic(error)];
-      }
+      const findingExplanations = buildFindingExplanations(compatibilityReport.findings);
 
       const persistenceInput: AnalysisPersistenceInput = {
         oldSpecification: summary.oldSpecification,
         newSpecification: summary.newSpecification,
         compatibilityReport,
         consumerImpactReport,
+        findingExplanations,
         summary,
-        ...(aiExplanation ? { aiExplanation } : {}),
-        aiStatus,
-        aiDiagnostics,
       };
 
       let stored: AnalysisRecord;

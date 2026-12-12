@@ -1,6 +1,11 @@
 import { addDiagnostic, addFinding } from "./comparisonContext";
 import { COMPATIBILITY_RULES, HTTP_METHODS } from "./constants";
-import { compareText, getRecord, type RecordValue } from "./documentUtils";
+import {
+  compareText,
+  encodeJsonPointer,
+  getRecord,
+  type RecordValue,
+} from "./documentUtils";
 import { compareRequests } from "./requestComparison";
 import { compareResponses } from "./responseComparison";
 import type { ComparisonContext, HttpMethod } from "./types";
@@ -69,6 +74,9 @@ export function comparePaths(context: ComparisonContext): void {
         location: "path",
         oldValue: oldPath,
         newValue: null,
+        sourceLocation: {
+          oldJsonPointer: encodeJsonPointer(["paths", oldPath]),
+        },
         description: `API path '${oldPath}' was removed.`,
       });
       continue;
@@ -92,6 +100,9 @@ export function comparePaths(context: ComparisonContext): void {
             location: "operation",
             oldValue: method,
             newValue: null,
+            sourceLocation: {
+              oldJsonPointer: encodeJsonPointer(["paths", oldPath, method]),
+            },
             description: `${method.toUpperCase()} operation on '${oldPath}' was removed.`,
           });
         }

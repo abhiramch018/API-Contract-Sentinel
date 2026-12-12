@@ -3,7 +3,7 @@ import type { OpenApiDocument } from "./types";
 export type RecordValue = Record<string, unknown>;
 
 export type ReferenceResolution =
-  | { kind: "resolved"; value: RecordValue; hasSiblings: boolean }
+  | { kind: "resolved"; value: RecordValue; hasSiblings: boolean; pointer?: string }
   | { kind: "external"; reference: string }
   | { kind: "cycle"; reference: string }
   | { kind: "unresolved"; reference: string };
@@ -116,14 +116,57 @@ function resolveJsonPointer(document: OpenApiDocument, reference: string): unkno
   return current;
 }
 
+export function encodeJsonPointer(segments: readonly (string | number)[]): string {
+  return `/${segments.map((segment) => String(segment).replace(/~/g, "~0").replace(/\//g, "~1")).join("/")}`;
+}
+
+export function appendJsonPointer(
+  pointer: string,
+  ...segments: readonly (string | number)[]
+): string;
+export function appendJsonPointer(
+  pointer: undefined,
+  ...segments: readonly (string | number)[]
+): undefined;
+export function appendJsonPointer(
+  pointer: string | undefined,
+  ...segments: readonly (string | number)[]
+): string | undefined;
+export function appendJsonPointer(
+  pointer: string | undefined,
+  ...segments: readonly (string | number)[]
+): string | undefined {
+  if (pointer === undefined) return undefined;
+  const suffix = segments
+    .map((segment) => String(segment).replace(/~/g, "~0").replace(/\//g, "~1"))
+    .join("/");
+  if (suffix.length === 0) return pointer;
+  return `${pointer}/${suffix}`;
+}
+
+function referencePointer(reference: string): string | undefined {
+  if (reference === "#") return "";
+  if (!reference.startsWith("#/")) return undefined;
+  try {
+    const segments = reference.slice(2).split("/").map((token) =>
+      decodeURIComponent(token).replace(/~1/g, "/").replace(/~0/g, "~"),
+    );
+    return encodeJsonPointer(segments);
+  } catch {
+    return undefined;
+  }
+}
+
 export function resolveDocumentReference(
   value: unknown,
   document: OpenApiDocument,
+  sourcePointer?: string,
 ): ReferenceResolution {
   if (!isRecord(value)) return { kind: "unresolved", reference: "" };
 
   let current: RecordValue = value;
   let hasSiblings = false;
+  let resolvedPointer = sourcePointer;
   const seenReferences = new Set<string>();
 
   while (Object.hasOwn(current, "$ref")) {
@@ -145,9 +188,15 @@ export function resolveDocumentReference(
 
     if (Object.keys(current).some((key) => key !== "$ref")) hasSiblings = true;
     current = target;
+    resolvedPointer = referencePointer(reference);
   }
 
-  return { kind: "resolved", value: current, hasSiblings };
+  return {
+    kind: "resolved",
+    value: current,
+    hasSiblings,
+    ...(resolvedPointer !== undefined ? { pointer: resolvedPointer } : {}),
+  };
 }
 
 function mediaRangeCovers(range: string, value: string): boolean {

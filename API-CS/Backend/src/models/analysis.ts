@@ -1,7 +1,6 @@
 import mongoose, { Schema } from "mongoose";
+import type { FindingExplanation } from "../services/analysis/findingExplanations";
 import type {
-  AnalysisAiDiagnostic,
-  AnalysisAiStatus,
   AnalysisPersistenceInput,
   AnalysisSpecificationMetadata,
   AnalysisSummary,
@@ -89,20 +88,26 @@ function isConsumerImpactReport(value: unknown): boolean {
   );
 }
 
-function isAiExplanation(value: unknown): boolean {
-  if (!isRecord(value)) return false;
-  return (
-    Array.isArray(value.findingExplanations) &&
-    value.findingExplanations.length <= 200 &&
-    Array.isArray(value.consumerExplanations) &&
-    value.consumerExplanations.length <= 200 &&
-    Array.isArray(value.migrationRecommendations) &&
-    value.migrationRecommendations.length <= 100 &&
-    Array.isArray(value.uncertainties) &&
-    value.uncertainties.length <= 50 &&
-    Array.isArray(value.diagnostics) &&
-    value.diagnostics.length <= 100
-  );
+function isFindingExplanations(value: unknown): value is FindingExplanation[] {
+  return Array.isArray(value) &&
+    value.length <= MAX_STORED_FINDINGS &&
+    value.every((explanation) =>
+      isRecord(explanation) &&
+      typeof explanation.findingId === "string" &&
+      typeof explanation.problemSummary === "string" &&
+      typeof explanation.whyItMatters === "string" &&
+      typeof explanation.potentialImpact === "string" &&
+      typeof explanation.recommendedAction === "string" &&
+      isRecord(explanation.changeLocation) &&
+      isRecord(explanation.before) &&
+      typeof explanation.before.available === "boolean" &&
+      isRecord(explanation.after) &&
+      typeof explanation.after.available === "boolean" &&
+      isRecord(explanation.ruleReference) &&
+      typeof explanation.ruleReference.id === "string" &&
+      (explanation.ruleReference.classification === "BREAKING" ||
+        explanation.ruleReference.classification === "NON_BREAKING"),
+    );
 }
 
 const specificationMetadataSchema = new Schema<AnalysisSpecificationMetadata>({
@@ -133,11 +138,6 @@ const analysisSummarySchema = new Schema<AnalysisSummary>({
   consumerImpact: { type: consumerSummarySchema, required: true },
 }, { _id: false, strict: "throw" });
 
-const aiDiagnosticSchema = new Schema<AnalysisAiDiagnostic>({
-  code: { type: String, required: true, maxlength: 100 },
-  message: { type: String, required: true, maxlength: 1_000 },
-}, { _id: false, strict: "throw" });
-
 const analysisSchema = new Schema<AnalysisDocument>({
   oldSpecification: { type: specificationMetadataSchema, required: true },
   newSpecification: { type: specificationMetadataSchema, required: true },
@@ -151,27 +151,15 @@ const analysisSchema = new Schema<AnalysisDocument>({
     required: true,
     validate: { validator: isConsumerImpactReport, message: "Invalid consumer impact report." },
   },
-  summary: { type: analysisSummarySchema, required: true },
-  aiExplanation: {
+  findingExplanations: {
     type: Schema.Types.Mixed,
-    validate: {
-      validator: (value: unknown) => value === undefined || isAiExplanation(value),
-      message: "Invalid AI explanation report.",
-    },
-  },
-  aiStatus: {
-    type: String,
-    enum: ["DISABLED", "GENERATED", "UNAVAILABLE", "FAILED"] satisfies AnalysisAiStatus[],
     required: true,
-  },
-  aiDiagnostics: {
-    type: [aiDiagnosticSchema],
-    default: [],
     validate: {
-      validator: (value: AnalysisAiDiagnostic[]) => value.length <= 20,
-      message: "Too many AI diagnostics.",
+      validator: isFindingExplanations,
+      message: "Invalid finding explanations.",
     },
   },
+  summary: { type: analysisSummarySchema, required: true },
 }, {
   timestamps: true,
   collection: "analyses",

@@ -55,9 +55,9 @@ media type. The existing manifest validator also rejects duplicate consumer
 IDs and invalid/duplicate dependencies.
 
 Successful creation returns HTTP 201 with `analysisId`, a summary,
-`compatibilityReport`, `consumerImpactReport`, `aiStatus`, sanitized
-`aiDiagnostics`, `createdAt`, and `aiExplanation` only when generated. AI
-failure does not discard or prevent persistence of deterministic results.
+`compatibilityReport`, `consumerImpactReport`, deterministic
+`findingExplanations`, and `createdAt`. Finding explanations are generated from
+the compatibility findings and do not require external services.
 
 ### `GET /api/analyses/:id`
 
@@ -68,23 +68,22 @@ Returns the stored analysis, or a structured 400 for an invalid ObjectId and
 
 Returns recent analysis summaries and pagination metadata. `limit` is capped
 at 100. List responses omit compatibility reports, consumer impact reports,
-and AI explanations; specification documents are not stored.
+and finding explanations; specification documents are not stored.
 
 ## Prototype security boundary
 
 The analysis create, detail, and list endpoints currently have no application
 authentication or authorization integration. Do not expose them to the public
 internet until trusted authentication and authorization are added. The
-OpenAPI validation endpoint is also unauthenticated. Live validation and AI
-explanation routes remain fail-closed unless trusted server-side access
-middleware is configured; do not make those routes public to enable them.
+OpenAPI validation endpoint is also unauthenticated. Live validation
+remains fail-closed unless trusted server-side access middleware is configured;
+do not make that route public to enable it.
 
-Analysis reports sent to AI are generated inside the server workflow. Do not
+Analysis reports are generated inside the server workflow. Do not
 add an API that accepts client-provided deterministic reports as trusted
 analysis evidence.
 
 ## Configuration
 
-`MONGODB_URI` is required. AI remains disabled unless `AI_ENABLED=true` and the
-OpenRouter settings in `.env.example` are configured. Live validation remains
-disabled until its allowlist and trusted security middleware are configured.
+`MONGODB_URI` is required. Live validation remains disabled until its allowlist
+and trusted security middleware are configured.

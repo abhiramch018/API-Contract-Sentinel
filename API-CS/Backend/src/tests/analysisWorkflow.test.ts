@@ -4,11 +4,7 @@ import { createApp } from "../app";
 import { AnalysisModel } from "../models/analysis";
 import { createMongoConnectionManager } from "../database/mongoConnection";
 import { AnalysisError } from "../services/analysis/analysisErrors";
-import { AiExplanationError } from "../services/ai-explanations/aiErrors";
-import {
-  createAnalysisService,
-  type AnalysisServiceDependencies,
-} from "../services/analysis/analysisService";
+import { createAnalysisService } from "../services/analysis/analysisService";
 import type {
   AnalysisPage,
   AnalysisPersistenceInput,
@@ -128,8 +124,6 @@ class MemoryAnalysisRepository implements AnalysisRepository {
         oldSpecification: record.oldSpecification,
         newSpecification: record.newSpecification,
         summary: record.summary,
-        aiStatus: record.aiStatus,
-        aiDiagnosticCount: record.aiDiagnostics.length,
         createdAt: record.createdAt,
         updatedAt: record.updatedAt,
       })),
@@ -138,19 +132,10 @@ class MemoryAnalysisRepository implements AnalysisRepository {
   }
 }
 
-function createTestService(
-  repository = new MemoryAnalysisRepository(),
-  generateExplanation?: AnalysisServiceDependencies["generateExplanation"],
-) {
-  const explanationGenerator = generateExplanation ?? (async () => {
-    throw new AiExplanationError("AI_PROVIDER_DISABLED");
-  });
+function createTestService(repository = new MemoryAnalysisRepository()) {
   return {
     repository,
-    service: createAnalysisService({
-      repository,
-      generateExplanation: explanationGenerator,
-    }),
+    service: createAnalysisService({ repository }),
   };
 }
 
@@ -162,9 +147,18 @@ function createHttpApp(service: ReturnType<typeof createAnalysisService>) {
 }
 
 describe("central analysis workflow", () => {
-  it("validates specifications, detects breaking changes, classifies consumers, and persists the analysis", async () => {
+  it("runs without an AI provider or external requests while preserving breaking analysis and consumer impact", async () => {
     const { repository, service } = createTestService();
-    const result = await service.create(createRequestBody());
+    const fetchMock = vi.fn(async () => {
+      throw new Error("An unexpected external request was attempted.");
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    let result: Awaited<ReturnType<typeof service.create>>;
+    try {
+      result = await service.create(createRequestBody());
+    } finally {
+      vi.unstubAllGlobals();
+    }
 
     expect(result.summary.oldSpecification).toMatchObject({
       title: "Accounts",
@@ -185,9 +179,50 @@ describe("central analysis workflow", () => {
         impactLevel: "DIRECT_IMPACT",
       }),
     ]);
-    expect(result.aiStatus).toBe("DISABLED");
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(result.findingExplanations).toHaveLength(result.compatibilityReport.findings.length);
+    const emailFinding = result.compatibilityReport.findings.find(
+      (finding) => finding.code === "RESPONSE_PROPERTY_REMOVED",
+    );
+    const emailExplanation = result.findingExplanations.find(
+      (explanation) => explanation.findingId === emailFinding?.id,
+    );
+    expect(emailExplanation).toMatchObject({
+      problemSummary: emailFinding?.description,
+      changeLocation: {
+        endpoint: "GET /accounts/{id}",
+        property: "email",
+        jsonPointer: "/paths/~1accounts~1{id}/get/responses/200/content/application~1json/schema/properties/email",
+      },
+      before: { available: true, value: "string" },
+      after: { available: true, value: null },
+      ruleReference: { id: "RESPONSE_PROPERTY_REMOVED", classification: "BREAKING" },
+    });
     expect(repository.records).toHaveLength(1);
     expect(repository.records[0]?.oldSpecification).not.toHaveProperty("document");
+    expect(repository.records[0]?.findingExplanations).toEqual(result.findingExplanations);
+  });
+
+  it("persists a zero-finding analysis with no explanation records", async () => {
+    const { repository, service } = createTestService();
+    const result = await service.create({
+      oldSpecification,
+      newSpecification: {
+        ...oldSpecification,
+        info: { title: "Accounts", version: "1.1.0" },
+      },
+      consumerManifests,
+    });
+
+    expect(result.compatibilityReport.findings).toEqual([]);
+    expect(result.findingExplanations).toEqual([]);
+    expect(result.summary.compatibility).toEqual({
+      totalFindings: 0,
+      breakingChanges: 0,
+      nonBreakingChanges: 0,
+    });
+    expect(result.consumerImpactReport.impacts[0]?.impactLevel).toBe("NO_KNOWN_IMPACT");
+    expect(repository.records).toHaveLength(1);
   });
 
   it.each([
@@ -224,53 +259,6 @@ describe("central analysis workflow", () => {
       compatibilityReport: { summary: { breakingChanges: 999 } },
     })).rejects.toMatchObject({ code: "INVALID_ANALYSIS_REQUEST" });
     expect(repository.records).toHaveLength(0);
-  });
-
-  it("persists deterministic analysis with a sanitized status when AI is unavailable", async () => {
-    const { repository, service } = createTestService(
-      new MemoryAnalysisRepository(),
-      async () => {
-        throw new AiExplanationError("AI_PROVIDER_UNAVAILABLE");
-      },
-    );
-    const result = await service.create(createRequestBody());
-
-    expect(result.aiStatus).toBe("UNAVAILABLE");
-    expect(result.aiDiagnostics).toEqual([{
-      code: "AI_PROVIDER_UNAVAILABLE",
-      message: "The AI provider is temporarily unavailable.",
-    }]);
-    expect(repository.records).toHaveLength(1);
-    expect(repository.records[0]?.compatibilityReport.summary.breakingChanges).toBeGreaterThan(0);
-  });
-
-  it("records recognized AI provider failures as unavailable without losing deterministic findings", async () => {
-    const { repository, service } = createTestService(
-      new MemoryAnalysisRepository(),
-      async () => {
-        throw new AiExplanationError("AI_MODEL_UNAVAILABLE");
-      },
-    );
-    const result = await service.create(createRequestBody());
-    expect(result.aiStatus).toBe("UNAVAILABLE");
-    expect(result.aiDiagnostics[0]?.code).toBe("AI_MODEL_UNAVAILABLE");
-    expect(repository.records[0]?.compatibilityReport.findings).toHaveLength(
-      result.compatibilityReport.findings.length,
-    );
-  });
-
-  it("persists deterministic reports when generated AI output is invalid", async () => {
-    const { repository, service } = createTestService(
-      new MemoryAnalysisRepository(),
-      async () => {
-        throw new AiExplanationError("AI_INVALID_MODEL_OUTPUT");
-      },
-    );
-    const result = await service.create(createRequestBody());
-    expect(result.aiStatus).toBe("FAILED");
-    expect(result.aiDiagnostics[0]?.code).toBe("AI_INVALID_MODEL_OUTPUT");
-    expect(repository.records).toHaveLength(1);
-    expect(result.compatibilityReport.summary.breakingChanges).toBeGreaterThan(0);
   });
 
   it("fails closed when the database disconnects and writes nothing", async () => {
@@ -326,8 +314,8 @@ describe("central analysis workflow", () => {
     expect(created.body).toMatchObject({
       success: true,
       summary: { compatibility: { breakingChanges: 1 } },
-      aiStatus: "DISABLED",
     });
+    expect(created.body.findingExplanations).toHaveLength(1);
     expect(created.body).not.toHaveProperty("oldSpecification.document");
 
     const retrieved = await request(app).get(`/api/analyses/${created.body.analysisId}`);
@@ -338,6 +326,7 @@ describe("central analysis workflow", () => {
     expect(listed.status).toBe(200);
     expect(listed.body.pagination).toMatchObject({ page: 1, limit: 1, total: 1 });
     expect(listed.body.items[0]).not.toHaveProperty("compatibilityReport");
+    expect(listed.body.items[0]).not.toHaveProperty("findingExplanations");
 
     const malformedId = await request(app).get("/api/analyses/not-an-id");
     expect(malformedId.status).toBe(400);

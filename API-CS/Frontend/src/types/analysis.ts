@@ -57,6 +57,10 @@ export interface CompatibilityFinding {
   responseStatusCode?: string;
   mediaType?: string;
   propertyPath?: string;
+  sourceLocation?: {
+    oldJsonPointer?: string;
+    newJsonPointer?: string;
+  };
 }
 
 export interface CompatibilityDiagnostic {
@@ -156,89 +160,34 @@ export interface ConsumerImpactReport {
   diagnostics: ConsumerImpactDiagnostic[];
 }
 
-export type AiModelPriority = "REQUIRED" | "RECOMMENDED" | "OPTIONAL";
-export type AiRecommendationCategory =
-  | "REQUEST"
-  | "RESPONSE"
-  | "CONSUMER"
-  | "TESTING"
-  | "ROLLOUT"
-  | "GENERAL";
-
-export interface AiFindingExplanation {
+export interface FindingExplanation {
   findingId: string;
-  ruleCode: CompatibilityRuleCode;
-  explanation: string;
-  technicalImpact: string;
-  likelyFailureScenario: string;
+  problemSummary: string;
+  changeLocation: {
+    method?: string;
+    endpoint?: string;
+    openApiPath?: string;
+    jsonPointer?: string;
+    oldJsonPointer?: string;
+    newJsonPointer?: string;
+    approximate?: boolean;
+    schema?: string;
+    property?: string;
+    parameterName?: string;
+    parameterIn?: string;
+    responseStatusCode?: string;
+    mediaType?: string;
+  };
+  before: { available: boolean; value?: unknown };
+  after: { available: boolean; value?: unknown };
+  whyItMatters: string;
+  potentialImpact: string;
   recommendedAction: string;
-  confidence: string;
-}
-
-export interface AiConsumerExplanation {
-  consumerId: string;
-  existingImpactLevel: ConsumerImpactLevel;
-  affectedDependencies: string[];
-  explanation: string;
-  recommendedActions: string[];
-}
-
-export interface AiModelMigrationRecommendation {
-  relatedFindingIds: string[];
-  priority: AiModelPriority;
-  category: AiRecommendationCategory;
-  title: string;
-  description: string;
-  implementationGuidance: string;
-  rationale: string;
-}
-
-export interface AiExplanationDiagnostic {
-  code: string;
-  message: string;
-}
-
-export interface AiExplanationReport {
-  explanationId: string;
-  generatedAt: string;
-  provider: string;
-  model: string;
-  overallSummary: {
-    explanation: string;
-    impact: "BREAKING_CHANGES_DETECTED" | "NO_BREAKING_CHANGES_DETECTED";
-    breakingFindingCount: number;
-    directlyImpactedConsumerCount: number;
-    possiblyImpactedConsumerCount: number;
-    noKnownImpactConsumerCount: number;
-    consumerImpactReportProvided: boolean;
-    remediationPriorities: string[];
-    knownUncertainties: string[];
-  };
-  liveValidation?: {
-    validationId: string;
-    overallStatus: "PASS" | "FAIL" | "WARNING";
-    actualStatusCode: number;
-    checks: {
-      total: number;
-      passed: number;
-      failed: number;
-      warnings: number;
-    };
-  };
-  findingExplanations: AiFindingExplanation[];
-  consumerExplanations: AiConsumerExplanation[];
-  migrationRecommendations: AiModelMigrationRecommendation[];
-  uncertainties: string[];
-  diagnostics: AiExplanationDiagnostic[];
-  usageEstimate: {
-    inputCharacters: number;
-    estimatedInputTokens: number;
-    maximumOutputTokens: number;
-    tokenEstimateMethod: "CHARACTER_HEURISTIC";
+  ruleReference: {
+    id: CompatibilityRuleCode;
+    classification: "BREAKING" | "NON_BREAKING";
   };
 }
-
-export type AnalysisAiStatus = "DISABLED" | "GENERATED" | "UNAVAILABLE" | "FAILED";
 
 export interface AnalysisSpecificationMetadata {
   title: string;
@@ -255,21 +204,14 @@ export interface AnalysisSummary {
   consumerImpact: ConsumerImpactReport["summary"];
 }
 
-export interface AnalysisAiDiagnostic {
-  code: string;
-  message: string;
-}
-
 export interface AnalysisRecord {
   analysisId: string;
   oldSpecification: AnalysisSpecificationMetadata;
   newSpecification: AnalysisSpecificationMetadata;
   compatibilityReport: CompatibilityReport;
   consumerImpactReport: ConsumerImpactReport;
+  findingExplanations: FindingExplanation[];
   summary: AnalysisSummary;
-  aiExplanation?: AiExplanationReport;
-  aiStatus: AnalysisAiStatus;
-  aiDiagnostics: AnalysisAiDiagnostic[];
   createdAt: string;
   updatedAt: string;
   isDemo?: boolean;
@@ -280,8 +222,6 @@ export interface AnalysisListItem {
   oldSpecification: AnalysisSpecificationMetadata;
   newSpecification: AnalysisSpecificationMetadata;
   summary: AnalysisSummary;
-  aiStatus: AnalysisAiStatus;
-  aiDiagnosticCount: number;
   createdAt: string;
   updatedAt: string;
   isDemo?: boolean;
@@ -310,9 +250,7 @@ export interface AnalysisCreateResponse {
   summary: AnalysisSummary;
   compatibilityReport: CompatibilityReport;
   consumerImpactReport: ConsumerImpactReport;
-  aiExplanation?: AiExplanationReport;
-  aiStatus: AnalysisAiStatus;
-  aiDiagnostics: AnalysisAiDiagnostic[];
+  findingExplanations: FindingExplanation[];
   createdAt: string;
 }
 

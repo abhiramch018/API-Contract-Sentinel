@@ -59,6 +59,10 @@ export interface CompatibilityFinding {
   responseStatusCode?: string;
   mediaType?: string;
   propertyPath?: string;
+  sourceLocation?: {
+    oldJsonPointer?: string;
+    newJsonPointer?: string;
+  };
 }
 
 export interface CompatibilityDiagnostic {

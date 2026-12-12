@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import {
   AlertOctagon,
-  Bot,
+  BookOpen,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -11,7 +11,6 @@ import {
   FilterX,
   Search,
   ShieldAlert,
-  Sparkles,
   Users,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -22,7 +21,6 @@ import {
   EndpointCategoryMatrix,
 } from "@/components/analytics/AnalysisCharts";
 import {
-  AiStatusBadge,
   ImpactLevelBadge,
   MethodBadge,
   RuleCodeBadge,
@@ -52,6 +50,7 @@ import {
 import type {
   CompatibilityRuleCode,
   ConsumerImpactLevel,
+  FindingExplanation,
 } from "@/types/analysis";
 
 export function AnalysisResultsPage() {
@@ -109,6 +108,10 @@ export function AnalysisResultsPage() {
         (c) => c.consumerId === consumerFilterId,
       ),
     [analysis, consumerFilterId],
+  );
+  const explanationsByFindingId = useMemo(
+    () => new Map((analysis?.findingExplanations ?? []).map((item) => [item.findingId, item])),
+    [analysis],
   );
 
   const filteredFindings = useMemo(() => {
@@ -368,18 +371,18 @@ export function AnalysisResultsPage() {
         <Card>
           <CardHeader className="flex flex-row items-center justify-between pb-2">
             <CardTitle className="text-xs font-medium text-muted-foreground">
-              AI Explanation
+              Deterministic Explanations
             </CardTitle>
-            <Bot className="h-4 w-4 text-primary" />
+            <BookOpen className="h-4 w-4 text-primary" />
           </CardHeader>
           <CardContent>
-            <div className="mt-0.5">
-              <AiStatusBadge status={analysis.aiStatus} />
+            <div className="text-2xl font-bold font-mono text-primary">
+              {analysis.findingExplanations.length}
             </div>
-            <p className="mt-2 text-[11px] text-muted-foreground">
-              {analysis.aiExplanation
-                ? `Model: ${analysis.aiExplanation.model}`
-                : `${analysis.aiDiagnostics.length} diagnostic(s)`}
+            <p className="mt-1 text-[11px] text-muted-foreground">
+              {analysis.findingExplanations.length === 0
+                ? "No findings require explanation"
+                : "Rule-based details for detected findings"}
             </p>
           </CardContent>
         </Card>
@@ -428,7 +431,7 @@ export function AnalysisResultsPage() {
           <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <div className="flex items-center gap-2">
-                <CardTitle>Deterministic Findings & Diff Explorer</CardTitle>
+                <CardTitle>Problem Analysis & Finding Details</CardTitle>
                 <Badge variant="outline" className="font-mono">
                   {filteredFindings.length} / {analysis.compatibilityReport.findings.length}
                 </Badge>
@@ -519,6 +522,7 @@ export function AnalysisResultsPage() {
               <div className="space-y-2.5">
                 {filteredFindings.map((finding) => {
                   const isOpen = Boolean(expandedFindings[finding.id]);
+                  const explanation = explanationsByFindingId.get(finding.id);
                   return (
                     <div
                       key={finding.id}
@@ -554,59 +558,13 @@ export function AnalysisResultsPage() {
 
                       {isOpen && (
                         <div className="border-t border-border bg-card/40 p-4 space-y-4">
-                          <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
-                            <span>
-                              ID: <code className="font-mono text-foreground">{finding.id}</code>
-                            </span>
-                            <span>
-                              Location:{" "}
-                              <code className="font-mono text-foreground">{finding.location}</code>
-                            </span>
-                            {finding.propertyPath && (
-                              <span>
-                                Property:{" "}
-                                <code className="font-mono text-foreground">
-                                  {finding.propertyPath}
-                                </code>
-                              </span>
-                            )}
-                            {finding.parameterName && (
-                              <span>
-                                Parameter:{" "}
-                                <code className="font-mono text-foreground">
-                                  {finding.parameterName} ({finding.parameterIn})
-                                </code>
-                              </span>
-                            )}
-                            {finding.responseStatusCode && (
-                              <span>
-                                Status:{" "}
-                                <code className="font-mono text-foreground">
-                                  {finding.responseStatusCode}
-                                </code>
-                              </span>
-                            )}
-                          </div>
-
-                          {/* Old vs New Specification Diff Explorer */}
-                          <div className="grid gap-3 md:grid-cols-2">
-                            <div className="rounded-md border border-red-500/25 bg-red-950/15 p-3">
-                              <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-red-300">
-                                Old Specification Value
-                              </div>
-                              <pre className="max-h-48 overflow-auto font-mono text-[11px] text-red-100/90">
-                                {formatJsonValue(finding.oldValue)}
-                              </pre>
-                            </div>
-                            <div className="rounded-md border border-emerald-500/25 bg-emerald-950/15 p-3">
-                              <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
-                                New Specification Value
-                              </div>
-                              <pre className="max-h-48 overflow-auto font-mono text-[11px] text-emerald-100/90">
-                                {formatJsonValue(finding.newValue)}
-                              </pre>
-                            </div>
-                          </div>
+                          {explanation ? (
+                            <FindingExplanationDetails explanation={explanation} />
+                          ) : (
+                            <p className="text-xs text-muted-foreground">
+                              Deterministic explanation metadata is unavailable for this stored finding.
+                            </p>
+                          )}
                         </div>
                       )}
                     </div>
@@ -694,112 +652,168 @@ export function AnalysisResultsPage() {
         </Card>
       </div>
 
-      {/* AI Explanation Panel — Strictly Separated from Deterministic Findings */}
-      <Card className="border-primary/30 bg-card">
-        <CardHeader>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Sparkles className="h-4 w-4 text-primary" />
-              <CardTitle>AI Explanation & Migration Guidance</CardTitle>
-            </div>
-            <div className="flex items-center gap-2">
-              <Badge variant="outline">NON-DETERMINISTIC ADVISORY</Badge>
-              <AiStatusBadge status={analysis.aiStatus} />
-            </div>
-          </div>
-          <CardDescription>
-            Generated separately from deterministic compatibility rules. Always verify recommendations against your runtime contracts.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {analysis.aiExplanation ? (
-            <>
-              <div className="rounded-md border border-border bg-background/70 p-4 space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-                  <span>
-                    Provider: <strong className="text-foreground">{analysis.aiExplanation.provider}</strong> · Model:{" "}
-                    <code className="font-mono text-foreground">{analysis.aiExplanation.model}</code>
-                  </span>
-                  <span>
-                    Generated {formatDateTime(analysis.aiExplanation.generatedAt)}
-                  </span>
-                </div>
-                <p className="text-sm leading-relaxed text-foreground">
-                  {analysis.aiExplanation.overallSummary.explanation}
-                </p>
-              </div>
-
-              {analysis.aiExplanation.overallSummary.remediationPriorities.length > 0 && (
-                <div className="space-y-2">
-                  <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                    Remediation Priorities
-                  </h4>
-                  <ul className="space-y-1.5 text-xs">
-                    {analysis.aiExplanation.overallSummary.remediationPriorities.map(
-                      (item, idx) => (
-                        <li
-                          key={idx}
-                          className="rounded-md border border-border bg-background/40 px-3 py-2"
-                        >
-                          {idx + 1}. {item}
-                        </li>
-                      ),
-                    )}
-                  </ul>
-                </div>
-              )}
-
-              {analysis.aiExplanation.migrationRecommendations.length > 0 && (
-                <div className="space-y-2">
-                  <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                    Migration Recommendations
-                  </h4>
-                  <div className="grid gap-3 md:grid-cols-2">
-                    {analysis.aiExplanation.migrationRecommendations.map((rec, idx) => (
-                      <div
-                        key={idx}
-                        className="rounded-md border border-border bg-background/50 p-3.5 space-y-1.5"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-semibold">{rec.title}</span>
-                          <Badge
-                            variant={
-                              rec.priority === "REQUIRED" ? "destructive" : "secondary"
-                            }
-                          >
-                            {rec.priority}
-                          </Badge>
-                        </div>
-                        <p className="text-xs text-muted-foreground">{rec.description}</p>
-                        <p className="text-xs text-foreground/90">
-                          <strong>Guidance:</strong> {rec.implementationGuidance}
-                        </p>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </>
-          ) : (
-            <div className="rounded-md border border-dashed border-border p-4 text-xs text-muted-foreground">
-              AI explanation was not generated for this analysis (status:{" "}
-              <span className="font-mono font-semibold text-foreground">
-                {analysis.aiStatus}
-              </span>
-              ). Deterministic compatibility and consumer impact reports remain complete.
-              {analysis.aiDiagnostics.length > 0 && (
-                <ul className="mt-2 space-y-1 text-amber-300">
-                  {analysis.aiDiagnostics.map((d, idx) => (
-                    <li key={idx}>
-                      [{d.code}] {d.message}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          )}
-        </CardContent>
-      </Card>
     </div>
+  );
+}
+
+function FindingExplanationDetails({
+  explanation,
+}: {
+  explanation: FindingExplanation;
+}) {
+  const { changeLocation } = explanation;
+  return (
+    <>
+      <section className="space-y-1">
+        <h4 className="text-xs font-semibold uppercase tracking-wider text-foreground">
+          Problem Summary
+        </h4>
+        <p className="text-sm text-muted-foreground">{explanation.problemSummary}</p>
+      </section>
+
+      <section className="space-y-2">
+        <h4 className="text-xs font-semibold uppercase tracking-wider text-foreground">
+          Change Location
+        </h4>
+        <div className="flex flex-wrap gap-2 text-xs">
+          {changeLocation.endpoint && (
+            <span className="rounded border border-border bg-background px-2 py-1 font-mono">
+              {changeLocation.endpoint}
+            </span>
+          )}
+          {changeLocation.openApiPath && (
+            <span className="rounded border border-border bg-background px-2 py-1">
+              OpenAPI path: <code className="font-mono">{changeLocation.openApiPath}</code>
+            </span>
+          )}
+          {changeLocation.schema && (
+            <span className="rounded border border-border bg-background px-2 py-1">
+              {changeLocation.schema}
+            </span>
+          )}
+          {changeLocation.property && (
+            <span className="rounded border border-border bg-background px-2 py-1">
+              Property: <code className="font-mono">{changeLocation.property}</code>
+            </span>
+          )}
+          {changeLocation.parameterName && (
+            <span className="rounded border border-border bg-background px-2 py-1">
+              Parameter: <code className="font-mono">{changeLocation.parameterName}</code>
+              {changeLocation.parameterIn ? ` (${changeLocation.parameterIn})` : ""}
+            </span>
+          )}
+          {changeLocation.responseStatusCode && (
+            <span className="rounded border border-border bg-background px-2 py-1">
+              Status: <code className="font-mono">{changeLocation.responseStatusCode}</code>
+            </span>
+          )}
+          {changeLocation.mediaType && (
+            <span className="rounded border border-border bg-background px-2 py-1">
+              Media type: <code className="font-mono">{changeLocation.mediaType}</code>
+            </span>
+          )}
+        </div>
+        {changeLocation.approximate ? (
+          <div className="rounded border border-amber-500/25 bg-amber-950/10 px-3 py-2 text-xs text-amber-200">
+            Exact JSON Pointer unavailable; showing the operation-level location.
+          </div>
+        ) : (changeLocation.oldJsonPointer || changeLocation.newJsonPointer || changeLocation.jsonPointer) && (
+          <details className="rounded border border-border bg-background/60 px-3 py-2 text-xs">
+            <summary className="cursor-pointer font-medium text-muted-foreground">
+              Technical location (JSON Pointer)
+            </summary>
+            {changeLocation.oldJsonPointer && (
+              <div className="mt-2">
+                <span className="text-muted-foreground">Before: </span>
+                <code className="break-all font-mono text-foreground">
+                  {changeLocation.oldJsonPointer}
+                </code>
+              </div>
+            )}
+            {changeLocation.newJsonPointer && (
+              <div className="mt-1">
+                <span className="text-muted-foreground">After: </span>
+                <code className="break-all font-mono text-foreground">
+                  {changeLocation.newJsonPointer}
+                </code>
+              </div>
+            )}
+            {!changeLocation.oldJsonPointer && !changeLocation.newJsonPointer && changeLocation.jsonPointer && (
+              <code className="mt-2 block break-all font-mono text-foreground">
+                {changeLocation.jsonPointer}
+              </code>
+            )}
+            <span className="mt-1 block text-muted-foreground">
+              Finding ID: <code>{explanation.findingId}</code>
+            </span>
+          </details>
+        )}
+      </section>
+
+      <section className="space-y-2">
+        <h4 className="text-xs font-semibold uppercase tracking-wider text-foreground">
+          Before vs. After
+        </h4>
+        <div className="grid gap-3 md:grid-cols-2">
+          <div className="rounded-md border border-red-500/25 bg-red-950/15 p-3">
+            <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-red-300">
+              Before
+            </div>
+            <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] text-red-100/90">
+              {explanation.before.available
+                ? formatJsonValue(explanation.before.value)
+                : "Not recorded in finding metadata"}
+            </pre>
+          </div>
+          <div className="rounded-md border border-emerald-500/25 bg-emerald-950/15 p-3">
+            <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
+              After
+            </div>
+            <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] text-emerald-100/90">
+              {explanation.after.available
+                ? formatJsonValue(explanation.after.value)
+                : "Not recorded in finding metadata"}
+            </pre>
+          </div>
+        </div>
+      </section>
+
+      <section className="space-y-1">
+        <h4 className="text-xs font-semibold uppercase tracking-wider text-foreground">
+          Why This Matters
+        </h4>
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          {explanation.whyItMatters}
+        </p>
+      </section>
+
+      <section className="space-y-1">
+        <h4 className="text-xs font-semibold uppercase tracking-wider text-foreground">
+          Potential Impact
+        </h4>
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          {explanation.potentialImpact}
+        </p>
+      </section>
+
+      <section className="space-y-1 rounded-md border border-primary/25 bg-primary/5 p-3">
+        <h4 className="text-xs font-semibold uppercase tracking-wider text-foreground">
+          Recommended Action
+        </h4>
+        <p className="text-xs leading-relaxed text-foreground/90">
+          {explanation.recommendedAction}
+        </p>
+      </section>
+
+      <section className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
+        <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+          Rule Reference
+        </h4>
+        <Badge variant="secondary" className="font-mono">
+          {explanation.ruleReference.id}
+        </Badge>
+        <SeverityBadge severity={explanation.ruleReference.classification} />
+      </section>
+    </>
   );
 }

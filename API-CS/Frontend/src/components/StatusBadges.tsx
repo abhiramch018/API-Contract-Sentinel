@@ -1,7 +1,6 @@
 import { Badge } from "@/components/ui/Badge";
 import { formatImpactLevel, formatRuleCode } from "@/utils/formatters";
 import type {
-  AnalysisAiStatus,
   CompatibilityRuleCode,
   ConsumerImpactLevel,
 } from "@/types/analysis";
@@ -46,19 +45,6 @@ export function MethodBadge({ method }: { method?: string }) {
       {upper}
     </span>
   );
-}
-
-export function AiStatusBadge({ status }: { status: AnalysisAiStatus }) {
-  if (status === "GENERATED") {
-    return <Badge variant="default">AI Generated</Badge>;
-  }
-  if (status === "DISABLED") {
-    return <Badge variant="outline">AI Disabled</Badge>;
-  }
-  if (status === "UNAVAILABLE") {
-    return <Badge variant="warning">AI Unavailable</Badge>;
-  }
-  return <Badge variant="destructive">AI Failed</Badge>;
 }
 
 export function RuleCodeBadge({ code }: { code: CompatibilityRuleCode }) {

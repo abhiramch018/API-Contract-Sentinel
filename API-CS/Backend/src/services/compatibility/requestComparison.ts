@@ -1,6 +1,8 @@
 import { addDiagnostic, addFinding } from "./comparisonContext";
 import { COMPATIBILITY_RULES } from "./constants";
 import {
+  appendJsonPointer,
+  encodeJsonPointer,
   findMatchingMediaTypes,
   getRecord,
   resolveDocumentReference,
@@ -13,6 +15,7 @@ interface ResolvedParameter {
   value: RecordValue;
   name: string;
   location: string;
+  sourcePointer?: string;
 }
 
 function referenceError(
@@ -44,6 +47,7 @@ function referenceError(
 
 function resolveParameterList(
   source: unknown,
+  sourcePointer: string | undefined,
   document: ComparisonContext["oldDocument"] | ComparisonContext["newDocument"],
   context: ComparisonContext,
   path: string,
@@ -62,8 +66,12 @@ function resolveParameterList(
     return resolvedParameters;
   }
 
-  for (const candidate of source) {
-    const result = resolveDocumentReference(candidate, document);
+  for (const [index, candidate] of source.entries()) {
+    const result = resolveDocumentReference(
+      candidate,
+      document,
+      appendJsonPointer(sourcePointer, index),
+    );
     if (result.kind !== "resolved") {
       referenceError(context, result, path, method, "request-parameter");
       continue;
@@ -95,22 +103,37 @@ function resolveParameterList(
 
     const normalizedName = location.toLowerCase() === "header" ? name.toLowerCase() : name;
     const key = `${location.toLowerCase()}\u0000${normalizedName}`;
-    resolvedParameters.set(key, { value, name, location: location.toLowerCase() });
+    resolvedParameters.set(key, {
+      value,
+      name,
+      location: location.toLowerCase(),
+      ...(result.pointer !== undefined ? { sourcePointer: result.pointer } : {}),
+    });
   }
   return resolvedParameters;
 }
 
 function effectiveParameters(
   pathItem: RecordValue,
+  pathItemPointer: string,
   operation: RecordValue,
+  operationPointer: string,
   document: ComparisonContext["oldDocument"] | ComparisonContext["newDocument"],
   context: ComparisonContext,
   path: string,
   method: HttpMethod,
 ): Map<string, ResolvedParameter> {
-  const parameters = resolveParameterList(pathItem.parameters, document, context, path, method);
+  const parameters = resolveParameterList(
+    pathItem.parameters,
+    appendJsonPointer(pathItemPointer, "parameters"),
+    document,
+    context,
+    path,
+    method,
+  );
   for (const [key, parameter] of resolveParameterList(
     operation.parameters,
+    appendJsonPointer(operationPointer, "parameters"),
     document,
     context,
     path,
@@ -140,6 +163,8 @@ function compareParameterDetails(
       method,
       direction: "request",
       location: "request-parameter",
+      oldSourcePointer: appendJsonPointer(oldParameter.sourcePointer, "schema"),
+      newSourcePointer: appendJsonPointer(newParameter.sourcePointer, "schema"),
     });
   } else if (oldSchema !== newSchema) {
     addDiagnostic(context, {
@@ -177,13 +202,14 @@ function compareParameterDetails(
 
 function resolveRequestBody(
   requestBody: unknown,
+  sourcePointer: string | undefined,
   document: ComparisonContext["oldDocument"] | ComparisonContext["newDocument"],
   context: ComparisonContext,
   path: string,
   method: HttpMethod,
-): RecordValue | undefined {
+): { value: RecordValue; pointer?: string } | undefined {
   if (requestBody === undefined) return undefined;
-  const result = resolveDocumentReference(requestBody, document);
+  const result = resolveDocumentReference(requestBody, document, sourcePointer);
   if (result.kind !== "resolved") {
     referenceError(context, result, path, method, "request-body");
     return undefined;
@@ -198,19 +224,23 @@ function resolveRequestBody(
     });
     return undefined;
   }
-  return result.value;
+  return {
+    value: result.value,
+    ...(result.pointer !== undefined ? { pointer: result.pointer } : {}),
+  };
 }
 
 function compareRequestBodyContent(
-  oldBody: RecordValue,
-  newBody: RecordValue,
+  oldBody: { value: RecordValue; pointer?: string },
+  newBody: { value: RecordValue; pointer?: string },
   context: ComparisonContext,
   path: string,
   method: HttpMethod,
 ): void {
-  const oldContent = getRecord(oldBody.content);
-  const newContent = getRecord(newBody.content);
-  if (!oldContent && oldBody.content !== undefined) {
+  const oldContent = getRecord(oldBody.value.content);
+  const newContent = getRecord(newBody.value.content);
+
+  if (!oldContent && oldBody.value.content !== undefined) {
     addDiagnostic(context, {
       code: "UNANALYZED_REQUEST_CHANGE",
       path,
@@ -219,7 +249,7 @@ function compareRequestBodyContent(
       message: "The previous request body content is malformed.",
     });
   }
-  if (!newContent && newBody.content !== undefined) {
+  if (!newContent && newBody.value.content !== undefined) {
     addDiagnostic(context, {
       code: "UNANALYZED_REQUEST_CHANGE",
       path,
@@ -258,6 +288,18 @@ function compareRequestBodyContent(
           direction: "request",
           location: "request-body",
           mediaType: oldMediaType,
+          oldSourcePointer: appendJsonPointer(
+            oldBody.pointer,
+            "content",
+            oldMediaType,
+            "schema",
+          ),
+          newSourcePointer: appendJsonPointer(
+            newBody.pointer,
+            "content",
+            matchedMediaType,
+            "schema",
+          ),
         });
       } else if (oldSchema !== newSchema) {
         addDiagnostic(context, {
@@ -282,9 +324,13 @@ export function compareRequests(
   oldOperation: RecordValue,
   newOperation: RecordValue,
 ): void {
+  const pathItemPointer = encodeJsonPointer(["paths", path]);
+  const operationPointer = encodeJsonPointer(["paths", path, method]);
   const oldParameters = effectiveParameters(
     oldPathItem,
+    pathItemPointer,
     oldOperation,
+    operationPointer,
     context.oldDocument,
     context,
     path,
@@ -292,7 +338,9 @@ export function compareRequests(
   );
   const newParameters = effectiveParameters(
     newPathItem,
+    pathItemPointer,
     newOperation,
+    operationPointer,
     context.newDocument,
     context,
     path,
@@ -312,6 +360,13 @@ export function compareRequests(
           parameterIn: newParameter.location,
           oldValue: null,
           newValue: true,
+          ...(newParameter.sourcePointer
+            ? {
+                sourceLocation: {
+                  newJsonPointer: newParameter.sourcePointer,
+                },
+              }
+            : {}),
           description: `Required ${newParameter.location} parameter '${newParameter.name}' was added.`,
         });
       }
@@ -328,6 +383,18 @@ export function compareRequests(
         parameterIn: newParameter.location,
         oldValue: false,
         newValue: true,
+        ...((oldParameter.sourcePointer || newParameter.sourcePointer)
+          ? {
+              sourceLocation: {
+                ...(oldParameter.sourcePointer
+                  ? { oldJsonPointer: oldParameter.sourcePointer }
+                  : {}),
+                ...(newParameter.sourcePointer
+                  ? { newJsonPointer: newParameter.sourcePointer }
+                  : {}),
+              },
+            }
+          : {}),
         description: `Request parameter '${newParameter.name}' in '${newParameter.location}' became required.`,
       });
     }
@@ -347,6 +414,7 @@ export function compareRequests(
 
   const oldBody = resolveRequestBody(
     oldOperation.requestBody,
+    appendJsonPointer(operationPointer, "requestBody"),
     context.oldDocument,
     context,
     path,
@@ -354,6 +422,7 @@ export function compareRequests(
   );
   const newBody = resolveRequestBody(
     newOperation.requestBody,
+    appendJsonPointer(operationPointer, "requestBody"),
     context.newDocument,
     context,
     path,
@@ -362,8 +431,8 @@ export function compareRequests(
 
   const oldBodyExists = oldOperation.requestBody !== undefined;
   const newBodyExists = newOperation.requestBody !== undefined;
-  const oldBodyRequired = oldBody?.required === true;
-  const newBodyRequired = newBody?.required === true;
+  const oldBodyRequired = oldBody?.value.required === true;
+  const newBodyRequired = newBody?.value.required === true;
   if (newBodyRequired && (!oldBodyExists || !oldBodyRequired)) {
     addFinding(context, {
       code: COMPATIBILITY_RULES.REQUEST_BODY_REQUIRED,
@@ -372,6 +441,18 @@ export function compareRequests(
       location: "request-body",
       oldValue: oldBodyRequired,
       newValue: true,
+      ...(oldBody?.pointer || newBody?.pointer
+        ? {
+            sourceLocation: {
+              ...(oldBody?.pointer && Object.hasOwn(oldBody.value, "required")
+                ? { oldJsonPointer: appendJsonPointer(oldBody.pointer, "required") }
+                : {}),
+              ...(newBody?.pointer && Object.hasOwn(newBody.value, "required")
+                ? { newJsonPointer: appendJsonPointer(newBody.pointer, "required") }
+                : {}),
+            },
+          }
+        : {}),
       description: "The request body is now required.",
     });
   }

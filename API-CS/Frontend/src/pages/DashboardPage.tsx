@@ -9,7 +9,6 @@ import {
   Users,
 } from "lucide-react";
 import { HistoricalTrendsLineChart } from "@/components/analytics/AnalysisCharts";
-import { AiStatusBadge } from "@/components/StatusBadges";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import {
@@ -226,7 +225,7 @@ export function DashboardPage() {
                     <th className="px-3 py-2.5 font-medium">API Specification</th>
                     <th className="px-3 py-2.5 font-medium">Compatibility</th>
                     <th className="px-3 py-2.5 font-medium">Consumers</th>
-                    <th className="px-3 py-2.5 font-medium">AI Status</th>
+                    <th className="px-3 py-2.5 font-medium">Findings</th>
                     <th className="px-3 py-2.5 font-medium">Created</th>
                     <th className="px-3 py-2.5 text-right font-medium">Report</th>
                   </tr>
@@ -260,8 +259,8 @@ export function DashboardPage() {
                           {item.summary.consumerImpact.directlyImpacted} direct /{" "}
                           {item.summary.consumerImpact.totalConsumers} total
                         </td>
-                        <td className="px-3 py-2.5">
-                          <AiStatusBadge status={item.aiStatus} />
+                        <td className="px-3 py-2.5 font-mono">
+                          {item.summary.compatibility.totalFindings}
                         </td>
                         <td className="px-3 py-2.5 text-muted-foreground">
                           {formatDateTime(item.createdAt)}

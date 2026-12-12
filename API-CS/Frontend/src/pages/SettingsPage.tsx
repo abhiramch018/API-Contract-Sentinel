@@ -26,7 +26,7 @@ export function SettingsPage() {
             <CardTitle>Backend Connection</CardTitle>
           </div>
           <CardDescription>
-            Configured via <code className="font-mono">VITE_API_BASE_URL</code>. No secrets or AI keys are stored in the frontend.
+            Configured via <code className="font-mono">VITE_API_BASE_URL</code>. Server-side settings remain in the backend environment.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -114,10 +114,10 @@ export function SettingsPage() {
         </CardHeader>
         <CardContent className="space-y-2 text-xs text-muted-foreground">
           <p>
-            • OpenRouter / Azure AI credentials and MongoDB connection strings remain strictly server-side in <code className="font-mono">API-CS/Backend</code>.
+            • MongoDB connection strings remain strictly server-side in <code className="font-mono">API-CS/Backend</code>.
           </p>
           <p>
-            • Deterministic compatibility and consumer impact reports are computed on the backend; AI explanations are strictly isolated as non-deterministic advisory context.
+            • Compatibility, consumer impact, and finding explanations are computed deterministically from the supplied OpenAPI contracts.
           </p>
         </CardContent>
       </Card>

@@ -9,7 +9,6 @@ import {
   Search,
 } from "lucide-react";
 import { HistoricalTrendsLineChart } from "@/components/analytics/AnalysisCharts";
-import { AiStatusBadge } from "@/components/StatusBadges";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/Card";
@@ -18,14 +17,12 @@ import { EmptyState, ErrorState } from "@/components/ui/StateViews";
 import { useAnalysesList } from "@/hooks/useAnalyses";
 import { useDemoMode } from "@/hooks/useDemoMode";
 import { formatDateTime } from "@/utils/formatters";
-import type { AnalysisAiStatus } from "@/types/analysis";
 
 export function HistoryPage() {
   const { demoMode } = useDemoMode();
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState("");
   const [compatFilter, setCompatFilter] = useState<"ALL" | "BREAKING" | "COMPATIBLE">("ALL");
-  const [aiFilter, setAiFilter] = useState<"ALL" | AnalysisAiStatus>("ALL");
 
   const { data, isLoading, isError, error, refetch } = useAnalysesList(page, 20, demoMode);
 
@@ -52,12 +49,9 @@ export function HistoryPage() {
       if (compatFilter === "COMPATIBLE" && item.summary.compatibility.breakingChanges > 0) {
         return false;
       }
-      if (aiFilter !== "ALL" && item.aiStatus !== aiFilter) {
-        return false;
-      }
       return true;
     });
-  }, [items, search, compatFilter, aiFilter]);
+  }, [items, search, compatFilter]);
 
   return (
     <div className="space-y-6">
@@ -111,20 +105,6 @@ export function HistoryPage() {
                 <option value="COMPATIBLE">Compatible Only</option>
               </select>
 
-              <select
-                value={aiFilter}
-                onChange={(e) =>
-                  setAiFilter(e.target.value as "ALL" | AnalysisAiStatus)
-                }
-                aria-label="Filter by AI status"
-                className="h-9 rounded-md border border-input bg-background px-3 text-xs text-foreground"
-              >
-                <option value="ALL">All AI States</option>
-                <option value="GENERATED">AI Generated</option>
-                <option value="DISABLED">AI Disabled</option>
-                <option value="UNAVAILABLE">AI Unavailable</option>
-                <option value="FAILED">AI Failed</option>
-              </select>
             </div>
           </div>
 
@@ -158,7 +138,7 @@ export function HistoryPage() {
                     <th className="px-3 py-2.5 font-medium">Status</th>
                     <th className="px-3 py-2.5 font-medium">Breaking</th>
                     <th className="px-3 py-2.5 font-medium">Affected Consumers</th>
-                    <th className="px-3 py-2.5 font-medium">AI Status</th>
+                    <th className="px-3 py-2.5 font-medium">Findings</th>
                     <th className="px-3 py-2.5 font-medium">Date Created</th>
                     <th className="px-3 py-2.5 text-right font-medium">Report</th>
                   </tr>
@@ -196,8 +176,8 @@ export function HistoryPage() {
                         <td className="px-3 py-2.5 font-mono">
                           {affected} / {item.summary.consumerImpact.totalConsumers}
                         </td>
-                        <td className="px-3 py-2.5">
-                          <AiStatusBadge status={item.aiStatus} />
+                        <td className="px-3 py-2.5 font-mono">
+                          {item.summary.compatibility.totalFindings}
                         </td>
                         <td className="px-3 py-2.5 text-muted-foreground">
                           {formatDateTime(item.createdAt)}

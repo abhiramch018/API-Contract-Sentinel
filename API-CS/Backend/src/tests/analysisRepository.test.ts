@@ -7,7 +7,6 @@ import { AnalysisModel, type AnalysisDocument } from "../models/analysis";
 import { analysisRepository } from "../repositories/analysisRepository";
 import { createAnalysisService } from "../services/analysis/analysisService";
 import type {
-  AnalysisAiDiagnostic,
   AnalysisSpecificationMetadata,
   AnalysisSummary,
 } from "../services/analysis/analysisTypes";
@@ -47,23 +46,18 @@ const summary: AnalysisSummary = {
   consumerImpact: consumerImpactReport.summary,
 };
 
-function createDocument(
-  id: string,
-  aiDiagnostics: AnalysisAiDiagnostic[] | undefined,
-): HydratedDocument<AnalysisDocument> {
+function createDocument(id: string): HydratedDocument<AnalysisDocument> {
   const document = new AnalysisModel({
     _id: new mongoose.Types.ObjectId(id),
     oldSpecification: specification,
     newSpecification: summary.newSpecification,
     compatibilityReport,
     consumerImpactReport,
+    findingExplanations: [],
     summary,
-    aiStatus: aiDiagnostics ? "FAILED" : "DISABLED",
-    aiDiagnostics: aiDiagnostics ?? [],
     createdAt: new Date("2026-12-01T00:00:00.000Z"),
     updatedAt: new Date("2026-12-01T00:00:00.000Z"),
   });
-  if (!aiDiagnostics) document.set("aiDiagnostics", undefined);
   return document;
 }
 
@@ -93,13 +87,76 @@ afterEach(() => {
 });
 
 describe("analysis history repository", () => {
-  it("returns HTTP 200 and a diagnostic count without exposing diagnostic details", async () => {
-    const diagnostics = [{
-      code: "AI_PROVIDER_UNAVAILABLE",
-      message: "The AI provider is temporarily unavailable.",
-    }];
+  it("derives explanations when reading a legacy analysis without stored explanation data", async () => {
+    const document = createDocument("507f1f77bcf86cd799439004");
+    document.set("findingExplanations", undefined);
+    const query = AnalysisModel.findById("507f1f77bcf86cd799439004");
+    vi.spyOn(query, "exec").mockResolvedValue(document);
+    vi.spyOn(AnalysisModel, "findById").mockReturnValue(query);
+    vi.spyOn(mongoConnection, "isConnected").mockReturnValue(true);
+    const response = await request(createAppWithDatabaseRepository())
+      .get("/api/analyses/507f1f77bcf86cd799439004");
+
+    expect(response.status).toBe(200);
+    expect(response.body.analysis.findingExplanations).toEqual([]);
+  });
+
+  it("rebuilds legacy finding explanations without reusing synthesized JSON Pointers", async () => {
+    const document = createDocument("507f1f77bcf86cd799439005");
+    const legacyFinding = {
+      id: "legacy-response-removed",
+      code: "RESPONSE_REMOVED",
+      severity: "BREAKING",
+      path: "/accounts",
+      method: "get",
+      location: "response",
+      description: "Response status '404' was removed.",
+      responseStatusCode: "404",
+      oldValue: "404",
+      newValue: null,
+    } as const;
+    document.set("compatibilityReport", {
+      summary: { totalFindings: 1, breakingChanges: 1, nonBreakingChanges: 0 },
+      findings: [legacyFinding],
+      diagnostics: [],
+    });
+    document.set("findingExplanations", [{
+      findingId: legacyFinding.id,
+      problemSummary: legacyFinding.description,
+      changeLocation: { jsonPointer: "/paths/~1accounts/get/responses/404" },
+      before: { available: true, value: "404" },
+      after: { available: true, value: null },
+      whyItMatters: "Old persisted text.",
+      potentialImpact: "Old persisted text.",
+      recommendedAction: "Old persisted text.",
+      ruleReference: { id: "RESPONSE_REMOVED", classification: "BREAKING" },
+    }]);
+    const query = AnalysisModel.findById("507f1f77bcf86cd799439005");
+    vi.spyOn(query, "exec").mockResolvedValue(document);
+    vi.spyOn(AnalysisModel, "findById").mockReturnValue(query);
+    vi.spyOn(mongoConnection, "isConnected").mockReturnValue(true);
+
+    const response = await request(createAppWithDatabaseRepository())
+      .get("/api/analyses/507f1f77bcf86cd799439005");
+
+    expect(response.status).toBe(200);
+    expect(response.body.analysis.findingExplanations[0]).toMatchObject({
+      findingId: legacyFinding.id,
+      changeLocation: {
+        endpoint: "GET /accounts",
+        approximate: true,
+      },
+      before: { available: true, value: "404" },
+      after: { available: true, value: null },
+      ruleReference: { id: "RESPONSE_REMOVED", classification: "BREAKING" },
+    });
+    expect(response.body.analysis.findingExplanations[0].changeLocation)
+      .not.toHaveProperty("jsonPointer");
+  });
+
+  it("returns persisted history without exposing full finding reports", async () => {
     const findQuery = stubDatabaseQueries([
-      createDocument("507f1f77bcf86cd799439001", diagnostics),
+      createDocument("507f1f77bcf86cd799439001"),
     ], 1);
     const response = await request(createAppWithDatabaseRepository())
       .get("/api/analyses?page=1&limit=20");
@@ -107,25 +164,10 @@ describe("analysis history repository", () => {
     expect(response.status).toBe(200);
     expect(response.body.items).toMatchObject([{
       analysisId: "507f1f77bcf86cd799439001",
-      aiDiagnosticCount: 1,
+      summary: { compatibility: { totalFindings: 0 } },
     }]);
-    expect(response.body.items[0]).not.toHaveProperty("aiDiagnostics");
-    expect(findQuery.projection()).not.toHaveProperty("aiDiagnostics", 0);
-  });
-
-  it("returns zero diagnostic count when a legacy analysis has no diagnostics field", async () => {
-    stubDatabaseQueries([
-      createDocument("507f1f77bcf86cd799439002", undefined),
-    ], 1);
-    const response = await request(createAppWithDatabaseRepository())
-      .get("/api/analyses?page=1&limit=20");
-
-    expect(response.status).toBe(200);
-    expect(response.body.items).toMatchObject([{
-      analysisId: "507f1f77bcf86cd799439002",
-      aiDiagnosticCount: 0,
-    }]);
-    expect(response.body.items[0]).not.toHaveProperty("aiDiagnostics");
+    expect(response.body.items[0]).not.toHaveProperty("findingExplanations");
+    expect(findQuery.projection()).toHaveProperty("findingExplanations", 0);
   });
 
   it("returns an empty history successfully", async () => {
@@ -142,7 +184,7 @@ describe("analysis history repository", () => {
   });
 
   it("preserves pagination and includes the selected existing analysis", async () => {
-    const selectedDocument = createDocument("507f1f77bcf86cd799439003", []);
+    const selectedDocument = createDocument("507f1f77bcf86cd799439003");
     const findQuery = stubDatabaseQueries([selectedDocument], 3);
     const skip = vi.spyOn(findQuery, "skip");
     const limit = vi.spyOn(findQuery, "limit");
@@ -152,7 +194,6 @@ describe("analysis history repository", () => {
     expect(response.status).toBe(200);
     expect(response.body.items).toMatchObject([{
       analysisId: "507f1f77bcf86cd799439003",
-      aiDiagnosticCount: 0,
     }]);
     expect(response.body.pagination).toMatchObject({
       page: 2,

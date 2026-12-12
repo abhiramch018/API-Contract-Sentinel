@@ -3,6 +3,7 @@ import { mongoConnection } from "../database/mongoConnection";
 import { AnalysisModel } from "../models/analysis";
 import type { AnalysisDocument } from "../models/analysis";
 import { AnalysisError } from "../services/analysis/analysisErrors";
+import { buildFindingExplanations } from "../services/analysis/findingExplanations";
 import type {
   AnalysisListItem,
   AnalysisPage,
@@ -26,10 +27,8 @@ function mapRecord(
     newSpecification: document.newSpecification,
     compatibilityReport: document.compatibilityReport,
     consumerImpactReport: document.consumerImpactReport,
+    findingExplanations: buildFindingExplanations(document.compatibilityReport.findings),
     summary: document.summary,
-    ...(document.aiExplanation ? { aiExplanation: document.aiExplanation } : {}),
-    aiStatus: document.aiStatus,
-    aiDiagnostics: document.aiDiagnostics,
     createdAt: document.createdAt,
     updatedAt: document.updatedAt,
   };
@@ -43,8 +42,6 @@ function mapListItem(
     oldSpecification: document.oldSpecification,
     newSpecification: document.newSpecification,
     summary: document.summary,
-    aiStatus: document.aiStatus,
-    aiDiagnosticCount: document.aiDiagnostics?.length ?? 0,
     createdAt: document.createdAt,
     updatedAt: document.updatedAt,
   };
@@ -84,7 +81,7 @@ export const analysisRepository: AnalysisRepository = {
           .select({
             compatibilityReport: 0,
             consumerImpactReport: 0,
-            aiExplanation: 0,
+            findingExplanations: 0,
           })
           .sort({ createdAt: -1, _id: -1 })
           .skip(skip)

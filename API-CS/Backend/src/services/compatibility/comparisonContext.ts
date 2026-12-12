@@ -35,6 +35,7 @@ export interface FindingInput {
   responseStatusCode?: string;
   mediaType?: string;
   propertyPath?: string;
+  sourceLocation?: CompatibilityFinding["sourceLocation"];
 }
 
 export function addFinding(context: ComparisonContext, input: FindingInput): void {
@@ -68,6 +69,7 @@ export function addFinding(context: ComparisonContext, input: FindingInput): voi
     ...(input.responseStatusCode ? { responseStatusCode: input.responseStatusCode } : {}),
     ...(input.mediaType ? { mediaType: input.mediaType } : {}),
     ...(input.propertyPath ? { propertyPath: input.propertyPath } : {}),
+    ...(input.sourceLocation ? { sourceLocation: input.sourceLocation } : {}),
   });
 }
 

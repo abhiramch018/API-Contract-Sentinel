@@ -1,8 +1,6 @@
 import type { CompatibilityReport } from "../compatibility/types";
 import type { ConsumerImpactReport } from "../consumer-impact/types";
-import type { AiExplanationReport } from "../ai-explanations/types";
-
-export type AnalysisAiStatus = "DISABLED" | "GENERATED" | "UNAVAILABLE" | "FAILED";
+import type { FindingExplanation } from "./findingExplanations";
 
 export interface AnalysisSpecificationMetadata {
   title: string;
@@ -19,20 +17,13 @@ export interface AnalysisSummary {
   consumerImpact: ConsumerImpactReport["summary"];
 }
 
-export interface AnalysisAiDiagnostic {
-  code: string;
-  message: string;
-}
-
 export interface AnalysisPersistenceInput {
   oldSpecification: AnalysisSpecificationMetadata;
   newSpecification: AnalysisSpecificationMetadata;
   compatibilityReport: CompatibilityReport;
   consumerImpactReport: ConsumerImpactReport;
+  findingExplanations: FindingExplanation[];
   summary: AnalysisSummary;
-  aiExplanation?: AiExplanationReport;
-  aiStatus: AnalysisAiStatus;
-  aiDiagnostics: AnalysisAiDiagnostic[];
 }
 
 export interface AnalysisRecord extends AnalysisPersistenceInput {
@@ -46,8 +37,6 @@ export interface AnalysisListItem {
   oldSpecification: AnalysisSpecificationMetadata;
   newSpecification: AnalysisSpecificationMetadata;
   summary: AnalysisSummary;
-  aiStatus: AnalysisAiStatus;
-  aiDiagnosticCount: number;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -69,9 +58,7 @@ export interface AnalysisCreateResponse {
   summary: AnalysisSummary;
   compatibilityReport: CompatibilityReport;
   consumerImpactReport: ConsumerImpactReport;
-  aiExplanation?: AiExplanationReport;
-  aiStatus: AnalysisAiStatus;
-  aiDiagnostics: AnalysisAiDiagnostic[];
+  findingExplanations: FindingExplanation[];
   createdAt: Date;
 }
 

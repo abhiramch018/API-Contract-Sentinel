@@ -1,6 +1,11 @@
 import { addDiagnostic, addFinding } from "./comparisonContext";
 import { COMPATIBILITY_RULES } from "./constants";
-import { getRecord, resolveDocumentReference, type RecordValue } from "./documentUtils";
+import {
+  appendJsonPointer,
+  getRecord,
+  resolveDocumentReference,
+  type RecordValue,
+} from "./documentUtils";
 import type { ComparisonContext, HttpMethod } from "./types";
 
 const unsupportedSchemaKeywords = [
@@ -74,6 +79,8 @@ export interface SchemaComparisonOptions {
   propertyPath?: string;
   responseStatusCode?: string;
   mediaType?: string;
+  oldSourcePointer?: string;
+  newSourcePointer?: string;
 }
 
 interface TraversalState {
@@ -269,6 +276,18 @@ function compareSchemaPair(
     return;
   }
 
+  const oldResolution = resolveDocumentReference(
+    oldInput,
+    context.oldDocument,
+    options.oldSourcePointer,
+  );
+  const newResolution = resolveDocumentReference(
+    newInput,
+    context.newDocument,
+    options.newSourcePointer,
+  );
+  const oldSchemaPointer = oldResolution.kind === "resolved" ? oldResolution.pointer : undefined;
+  const newSchemaPointer = newResolution.kind === "resolved" ? newResolution.pointer : undefined;
   const oldSchema = resolveSchema(oldInput, context.oldDocument, context, options);
   const newSchema = resolveSchema(newInput, context.newDocument, context, options);
   if (!oldSchema || !newSchema) return;
@@ -309,6 +328,14 @@ function compareSchemaPair(
         propertyPath,
         oldValue: typeLabel(oldTypes),
         newValue: typeLabel(newTypes),
+        ...((oldSchemaPointer || newSchemaPointer)
+          ? {
+              sourceLocation: {
+                ...(oldSchemaPointer ? { oldJsonPointer: oldSchemaPointer } : {}),
+                ...(newSchemaPointer ? { newJsonPointer: newSchemaPointer } : {}),
+              },
+            }
+          : {}),
         description: `Response property '${propertyPath}' changed from '${typeLabel(oldTypes)}' to '${typeLabel(newTypes)}'.`,
       });
       unmarkPairActive(oldSchema, newSchema, state);
@@ -382,6 +409,11 @@ function compareSchemaPair(
       if (newPropertySchema?.readOnly === true) continue;
       const propertyPath = childPropertyPath(options.propertyPath, propertyName);
       const existedBefore = oldProperties !== undefined && Object.hasOwn(oldProperties, propertyName);
+      const newPropertyPointer = appendJsonPointer(
+        newSchemaPointer,
+        "properties",
+        propertyName,
+      );
       addFinding(context, {
         code: COMPATIBILITY_RULES.REQUIRED_REQUEST_PROPERTY_ADDED,
         path: options.path,
@@ -391,6 +423,13 @@ function compareSchemaPair(
         mediaType: options.mediaType,
         oldValue: existedBefore ? false : null,
         newValue: true,
+        ...(newPropertyPointer
+          ? {
+              sourceLocation: {
+                newJsonPointer: newPropertyPointer,
+              },
+            }
+          : {}),
         description: existedBefore
           ? `Request property '${propertyPath}' became required.`
           : `New request property '${propertyPath}' was added as required.`,
@@ -435,6 +474,16 @@ function compareSchemaPair(
     for (const propertyName of Object.keys(oldProperties)) {
       if (Object.hasOwn(nextProperties, propertyName)) continue;
       const propertyPath = childPropertyPath(options.propertyPath, propertyName);
+      const oldPropertyPointer = appendJsonPointer(
+        oldSchemaPointer,
+        "properties",
+        propertyName,
+      );
+      const oldPropertyResolution = resolveDocumentReference(
+        oldProperties[propertyName],
+        context.oldDocument,
+        oldPropertyPointer,
+      );
       const oldPropertySchema = resolveSchema(
         oldProperties[propertyName],
         context.oldDocument,
@@ -455,6 +504,13 @@ function compareSchemaPair(
         propertyPath,
         ...(typeLabel(oldPropertyTypes) ? { oldValue: typeLabel(oldPropertyTypes) } : {}),
         newValue: null,
+        ...(oldPropertyResolution.kind === "resolved" && oldPropertyResolution.pointer
+          ? {
+              sourceLocation: {
+                oldJsonPointer: oldPropertyResolution.pointer,
+              },
+            }
+          : {}),
         description: `Response property '${propertyPath}' was removed.`,
       });
     }
@@ -471,7 +527,12 @@ function compareSchemaPair(
       oldPropertiesForTraversal[propertyName],
       newPropertiesForTraversal[propertyName],
       context,
-      { ...options, propertyPath },
+      {
+        ...options,
+        propertyPath,
+        oldSourcePointer: appendJsonPointer(oldSchemaPointer, "properties", propertyName),
+        newSourcePointer: appendJsonPointer(newSchemaPointer, "properties", propertyName),
+      },
       state,
       depth + 1,
     );
@@ -481,7 +542,19 @@ function compareSchemaPair(
   const newItems = newSchema.items;
   if (oldItems !== undefined && newItems !== undefined) {
     const propertyPath = `${options.propertyPath || "$"}[]`;
-    compareSchemaPair(oldItems, newItems, context, { ...options, propertyPath }, state, depth + 1);
+    compareSchemaPair(
+      oldItems,
+      newItems,
+      context,
+      {
+        ...options,
+        propertyPath,
+        oldSourcePointer: appendJsonPointer(oldSchemaPointer, "items"),
+        newSourcePointer: appendJsonPointer(newSchemaPointer, "items"),
+      },
+      state,
+      depth + 1,
+    );
   } else if (oldItems !== undefined || newItems !== undefined) {
     addSchemaComparisonDiagnostic(
       context,

@@ -85,7 +85,6 @@ export function buildMarkdownReport(analysis: AnalysisRecord): string {
     `- **Created At:** ${formatDateTime(analysis.createdAt)}`,
     `- **Old Spec:** ${analysis.oldSpecification.title} v${analysis.oldSpecification.version} (OpenAPI ${analysis.oldSpecification.openapiVersion})`,
     `- **New Spec:** ${analysis.newSpecification.title} v${analysis.newSpecification.version} (OpenAPI ${analysis.newSpecification.openapiVersion})`,
-    `- **AI Status:** ${analysis.aiStatus}`,
     ``,
     `## Compatibility Summary`,
     `- Total Findings: ${analysis.summary.compatibility.totalFindings}`,
@@ -104,24 +103,29 @@ export function buildMarkdownReport(analysis: AnalysisRecord): string {
   if (analysis.compatibilityReport.findings.length === 0) {
     lines.push(`No compatibility findings detected.`);
   } else {
+    const explanations = new Map(
+      analysis.findingExplanations.map((explanation) => [explanation.findingId, explanation]),
+    );
     for (const f of analysis.compatibilityReport.findings) {
+      const explanation = explanations.get(f.id);
       lines.push(
         `### [${f.severity}] ${f.code} — ${f.method ? f.method.toUpperCase() + " " : ""}${f.path}`,
         `- **Location:** ${f.location}`,
-        `- **Description:** ${f.description}`,
-        ...(f.propertyPath ? [`- **Property:** \`${f.propertyPath}\``] : []),
+        `- **Problem Summary:** ${explanation?.problemSummary ?? f.description}`,
+        ...(explanation ? [
+          `- **Why This Matters:** ${explanation.whyItMatters}`,
+          `- **Potential Impact:** ${explanation.potentialImpact}`,
+          `- **Recommended Action:** ${explanation.recommendedAction}`,
+          `- **Rule Reference:** \`${explanation.ruleReference.id}\` (${explanation.ruleReference.classification})`,
+          `- **Before:** ${explanation.before.available ? `\`${formatJsonValue(explanation.before.value)}\`` : "Not recorded in finding metadata"}`,
+          `- **After:** ${explanation.after.available ? `\`${formatJsonValue(explanation.after.value)}\`` : "Not recorded in finding metadata"}`,
+          ...(explanation.changeLocation.jsonPointer
+            ? [`- **JSON Pointer:** \`${explanation.changeLocation.jsonPointer}\``]
+            : []),
+        ] : []),
         ``,
       );
     }
-  }
-
-  if (analysis.aiExplanation) {
-    lines.push(
-      `## AI Explanation (${analysis.aiExplanation.provider} / ${analysis.aiExplanation.model})`,
-      ``,
-      analysis.aiExplanation.overallSummary.explanation,
-      ``,
-    );
   }
 
   return lines.join("\n");
