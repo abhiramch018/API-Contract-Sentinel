@@ -44,7 +44,7 @@ function mapListItem(
     newSpecification: document.newSpecification,
     summary: document.summary,
     aiStatus: document.aiStatus,
-    aiDiagnosticCount: document.aiDiagnostics.length,
+    aiDiagnosticCount: document.aiDiagnostics?.length ?? 0,
     createdAt: document.createdAt,
     updatedAt: document.updatedAt,
   };
@@ -85,7 +85,6 @@ export const analysisRepository: AnalysisRepository = {
             compatibilityReport: 0,
             consumerImpactReport: 0,
             aiExplanation: 0,
-            aiDiagnostics: 0,
           })
           .sort({ createdAt: -1, _id: -1 })
           .skip(skip)

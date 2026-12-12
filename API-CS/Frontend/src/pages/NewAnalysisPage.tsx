@@ -119,6 +119,7 @@ export function NewAnalysisPage() {
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (createMutation.isPending) return;
     setFormError(null);
 
     const parsedOld = parseSpecificationText(oldSpecText);
