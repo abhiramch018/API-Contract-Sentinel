@@ -40,6 +40,7 @@ export async function createAnalysis(
   return apiRequest<AnalysisCreateResponse>("/api/analyses", {
     method: "POST",
     body: JSON.stringify(payload),
+    timeoutMs: 60_000,
   });
 }
 
