@@ -613,24 +613,62 @@ These are the test and build commands defined by the repository. Run them in you
 
 ## 13. Code0 / CodeZero development experience
 
-The Frigga Cloud assessment refers to the required VS Code extension as **Code0**. The extension and Frigga's documentation use the product name **CodeZero**. Its documented role is to provide repository context and engineering workflows—such as codebase exploration, feature mapping, planning, and Git context—alongside a coding agent. The coding agent performs the implementation work; CodeZero should not be described as having written or tested code unless that specific activity was actually performed through it.
+## AI-Assisted Development with CodeZero
 
-- [Code0 / CodeZero VS Code Marketplace listing](https://marketplace.visualstudio.com/items?itemName=frigga.code0)
-- [Official CodeZero guides](https://www.frigga.cloud/docs/code0)
-- [How CodeZero works](https://www.frigga.cloud/docs/code0/how-code0-works)
+As part of the Frigga Cloud development assessment, I used **CodeZero (Code0)**, Frigga Cloud's VS Code extension, during the initial stages of API Contract Sentinel.
 
-### Code0 activities recorded for this project
+My primary use of CodeZero was to understand the existing workspace, explore the project structure, and plan the foundation for a TypeScript-based MERN application.
 
-The Code0 usage in this project was limited mainly to the early workspace inspection and architecture/setup discussion. The following records describe that actual scope; they do not claim that Code0 implemented the application or ran the test suite.
+Rather than immediately starting implementation, I used it to establish how the project should be organized and how the frontend and backend responsibilities should be separated.
 
-| Activity | How Code0 was used | Independent review |
+### Development Activities
+
+| Activity | How CodeZero Was Used | Decision and Outcome |
 |---|---|---|
-| Initial workspace inspection | Asked Code0 to inspect the starting project workspace, identify the existing files and technologies, and help understand the repository's starting state. | Reviewed the resulting project tree and Git state directly in the local workspace. |
-| MERN architecture planning | Used Code0's repository context and planning assistance to discuss a TypeScript-based MERN structure and the initial setup required for the application. | Reviewed the proposed separation against the actual `API-CS/Backend` and `API-CS/Frontend` folders and their package manifests. |
-| Project structure decision | Considered the recommendation to organize the application into separate backend and frontend areas under `API-CS`, with project documentation kept at the repository level. | Verified the final folder structure and checked the technologies and scripts declared in each `package.json`. |
+| **1. Workspace Inspection** | Asked CodeZero to inspect the existing workspace, identify project files and technologies, check the Git state, and recommend initial setup steps. | Used the repository inspection as the starting point for organizing the project and identifying the development requirements. |
+| **2. Project Structure Planning** | Explored how to organize the application into a maintainable MERN project structure. CodeZero suggested organizing the project under an `API-CS` directory with separate frontend and backend modules. | Organized the project into `API-CS/Backend` and `API-CS/Frontend`, keeping server-side and client-side responsibilities separate. |
+| **3. Technology and Setup Planning** | Used CodeZero's initial planning guidance to establish a TypeScript-based MERN foundation and identify the technologies needed for the application. | Adopted React, Vite and TypeScript for the frontend, and Node.js, Express, TypeScript and MongoDB with Mongoose for the backend. The resulting project manifests and directory structure reflect these decisions. |
 
-Implementation, debugging, and test/build verification should be attributed to the tools and development work that actually performed those tasks—not to Code0 by default. During an evaluation, describe the Code0 activities accurately and be prepared to explain which recommendations you accepted, changed, or independently checked.
+### How CodeZero Helped
 
+CodeZero helped establish the initial direction of the project before feature implementation began.
+
+One important contribution was the recommendation to separate the application into dedicated frontend and backend modules. This provided a clear starting architecture and made it easier to organize the implementation of the API compatibility engine, consumer impact analysis, database integration, and user interface.
+
+It helped me approach the assessment as a structured software engineering project rather than starting with an unorganized collection of application files.
+
+### My Experience and Feedback
+
+**What worked well**
+
+- Helped me understand the initial project workspace.
+- Provided a starting point for architecture and folder-structure decisions.
+- Helped translate the assessment requirements into an initial development structure.
+
+**What could be improved**
+
+My use of CodeZero in this project was concentrated mainly on initial understanding and planning. I did not use its agent-assisted implementation and review workflows extensively enough to evaluate those capabilities through this project.
+
+**My suggestion**
+
+A more guided workflow connecting repository exploration, architecture decisions, implementation tasks, and verification commands would make it easier for developers to move from understanding a project to executing a well-defined development plan.
+
+### Understanding the Role of CodeZero
+
+CodeZero provides repository context and structured engineering workflows, while a connected coding agent performs the implementation work.
+
+Its workflow can be understood through three stages:
+
+1. **Understand** — Explore the repository, existing architecture, and implementation context.
+2. **Plan** — Organize requirements and review the proposed development approach.
+3. **Build** — Work with a connected coding agent to implement the approved changes.
+
+For this project, CodeZero contributed primarily to the initial understanding and planning stages.
+
+**Official Resources:**
+- [CodeZero — VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=frigga.code0)
+- [CodeZero Documentation](https://frigga.cloud/docs/code0)
+- [How CodeZero Works](https://frigga.cloud/docs/code0/how-code0-works)
 ## 14. Security, limitations, and responsible use
 
 - **Authentication:** The core analysis create/list/detail endpoints and OpenAPI validation endpoint currently do not include application-level authentication/authorization integration. Do not expose them as a public multi-user service without adding and testing access controls.
