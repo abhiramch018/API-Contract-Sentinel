@@ -557,4 +557,47 @@ describe("AI explanation API", () => {
     expect(response.body.error.code).toBe("AI_INPUT_INVALID");
     expect(JSON.stringify(response.body)).not.toContain("stack");
   });
+
+  it("extracts valid JSON when wrapped in markdown code fences or surrounding prose", async () => {
+    const fenced = `Here is the structured explanation:\n\`\`\`json\n${JSON.stringify(validModelOutput())}\n\`\`\`\nLet me know if you need more details.`;
+    const report = await generateAiExplanation(input(), { provider: provider(fenced) });
+    expect(report.findingExplanations).toHaveLength(1);
+    expect(report.consumerExplanations).toHaveLength(3);
+  });
+
+  it("recovers via a single bounded repair retry when initial model output fails validation", async () => {
+    const generate = vi.fn<AiExplanationProvider["generate"]>()
+      .mockResolvedValueOnce({
+        content: "{\"findingExplanations\": []}",
+        provider: "TEST_PROVIDER",
+        model: "test-deployment",
+        structuredOutput: false,
+      })
+      .mockResolvedValueOnce({
+        content: JSON.stringify(validModelOutput()),
+        provider: "TEST_PROVIDER",
+        model: "test-deployment",
+        structuredOutput: true,
+      });
+
+    const report = await generateAiExplanation(input(), {
+      provider: { provider: "TEST_PROVIDER", model: "test-deployment", generate },
+    });
+    expect(generate).toHaveBeenCalledTimes(2);
+    expect(report.findingExplanations).toHaveLength(1);
+  });
+
+  it("rejects missing required top-level fields and truncated JSON after bounded retry", async () => {
+    const missingRequired = {
+      findingExplanations: validModelOutput().findingExplanations,
+      consumerExplanations: validModelOutput().consumerExplanations,
+      migrationRecommendations: validModelOutput().migrationRecommendations,
+    };
+    await expect(generateAiExplanation(input(), { provider: provider(missingRequired) }))
+      .rejects.toMatchObject({ code: "AI_INVALID_MODEL_OUTPUT" });
+
+    const truncatedJson = "{\"findingExplanations\": [{\"findingId\": \"finding-email-removed\"";
+    await expect(generateAiExplanation(input(), { provider: provider(truncatedJson) }))
+      .rejects.toMatchObject({ code: "AI_INVALID_MODEL_OUTPUT" });
+  });
 });

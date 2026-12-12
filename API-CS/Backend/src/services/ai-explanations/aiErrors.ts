@@ -53,7 +53,7 @@ const safeMessages: Record<AiExplanationErrorCode, string> = {
   AI_AUTHORIZATION_FAILED: "The configured AI deployment is not authorized.",
   AI_RATE_LIMITED: "The AI provider rate limit was exceeded.",
   AI_QUOTA_EXCEEDED: "The AI provider quota is exhausted.",
-  AI_MODEL_UNAVAILABLE: "No free OpenRouter model is currently available; retry later.",
+  AI_MODEL_UNAVAILABLE: "The configured OpenRouter model is currently unavailable; retry later.",
   AI_PROVIDER_UNAVAILABLE: "The AI provider is temporarily unavailable.",
   AI_REQUEST_TIMEOUT: "The AI provider request exceeded its configured timeout.",
   AI_REQUEST_ABORTED: "The AI explanation request was aborted.",

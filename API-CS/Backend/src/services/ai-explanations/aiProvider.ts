@@ -3,9 +3,21 @@ export interface AiChatMessage {
   content: string;
 }
 
+export type AiResponseFormat =
+  | { type: "json_object" }
+  | {
+      type: "json_schema";
+      jsonSchema: {
+        name: string;
+        strict: boolean;
+        schema: Record<string, unknown>;
+      };
+    };
+
 export interface AiInferenceRequest {
   messages: readonly AiChatMessage[];
   maxOutputTokens: number;
+  responseFormat?: AiResponseFormat;
   signal?: AbortSignal;
 }
 

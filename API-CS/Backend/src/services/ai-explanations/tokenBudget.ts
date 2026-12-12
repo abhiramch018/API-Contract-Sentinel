@@ -10,7 +10,7 @@ export interface AiRuntimeLimits {
 
 const DEFAULT_TIMEOUT_MS = 20_000;
 const DEFAULT_MAX_INPUT_CHARACTERS = 48_000;
-const DEFAULT_MAX_OUTPUT_TOKENS = 800;
+const DEFAULT_MAX_OUTPUT_TOKENS = 1_600;
 
 function configuredInteger(
   environment: NodeJS.ProcessEnv,

@@ -3,12 +3,14 @@ import type {
   AiExplanationProvider,
   AiInferenceRequest,
   AiInferenceResult,
+  AiResponseFormat,
 } from "./aiProvider";
+import { logInfo, logWarn } from "../../utils/logger";
 
 const MAX_SUCCESS_RESPONSE_BYTES = 256 * 1024;
 const MAX_PROVIDER_ERROR_BYTES = 16 * 1024;
 const MAX_RETRY_DELAY_MS = 2_000;
-const FREE_MODEL = "openrouter/free";
+const MODEL_ID_PATTERN = /^[a-zA-Z0-9._-]+\/[a-zA-Z0-9._:/-]+$/;
 
 export interface OpenRouterAiProviderOptions {
   baseUrl: string;
@@ -27,6 +29,37 @@ interface ProviderErrorInfo {
 interface AttemptResult {
   result?: AiInferenceResult;
   retryAfterMs?: number;
+  fallbackResponseFormat?: AiResponseFormat | null;
+}
+
+function isValidModelId(model: string): boolean {
+  return model.length >= 3 && model.length <= 200 && MODEL_ID_PATTERN.test(model);
+}
+
+function serializeResponseFormat(format: AiResponseFormat | undefined): Record<string, unknown> | undefined {
+  if (!format) return undefined;
+  if (format.type === "json_object") {
+    return { type: "json_object" };
+  }
+  return {
+    type: "json_schema",
+    json_schema: {
+      name: format.jsonSchema.name,
+      strict: format.jsonSchema.strict,
+      schema: format.jsonSchema.schema,
+    },
+  };
+}
+
+function isUnsupportedResponseFormatError(status: number, info: ProviderErrorInfo): boolean {
+  if (status !== 400 && status !== 422) return false;
+  const text = `${info.code ?? ""} ${info.message ?? ""}`.toLowerCase();
+  return (
+    text.includes("response_format") ||
+    text.includes("json_schema") ||
+    text.includes("structured output") ||
+    text.includes("structured_outputs")
+  );
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -214,7 +247,11 @@ function waitForRetry(
   });
 }
 
-function extractCompletion(value: unknown, model: string): AiInferenceResult {
+function extractCompletion(
+  value: unknown,
+  configuredModel: string,
+  structuredOutputRequested: boolean,
+): AiInferenceResult {
   if (!isRecord(value) || !Array.isArray(value.choices)) {
     throw new AiExplanationError("AI_INVALID_PROVIDER_RESPONSE");
   }
@@ -222,26 +259,46 @@ function extractCompletion(value: unknown, model: string): AiInferenceResult {
   if (!isRecord(firstChoice) || !isRecord(firstChoice.message)) {
     throw new AiExplanationError("AI_INVALID_PROVIDER_RESPONSE");
   }
+  const resolvedModel =
+    typeof value.model === "string" && value.model.trim() ? value.model.trim() : configuredModel;
+  const finishReason = typeof firstChoice.finish_reason === "string" ? firstChoice.finish_reason : "unknown";
+
   if (firstChoice.finish_reason === "error") {
+    logWarn("ai.openrouter.completion_error", { configuredModel, resolvedModel, finishReason });
     throw new AiExplanationError("AI_MODEL_UNAVAILABLE");
   }
   if (firstChoice.finish_reason === "length") {
+    logWarn("ai.openrouter.completion_truncated", {
+      configuredModel,
+      resolvedModel,
+      finishReason,
+      contentLength: typeof firstChoice.message.content === "string" ? firstChoice.message.content.length : 0,
+    });
     throw new AiExplanationError("AI_INVALID_MODEL_OUTPUT");
   }
   if (firstChoice.finish_reason === "content_filter" || firstChoice.message.refusal) {
+    logWarn("ai.openrouter.completion_filtered", { configuredModel, resolvedModel, finishReason });
     throw new AiExplanationError("AI_CONTENT_FILTERED");
   }
   if (typeof firstChoice.message.content !== "string") {
     throw new AiExplanationError("AI_INVALID_PROVIDER_RESPONSE");
   }
   if (!firstChoice.message.content.trim()) {
+    logWarn("ai.openrouter.completion_empty", { configuredModel, resolvedModel, finishReason });
     throw new AiExplanationError("AI_EMPTY_RESPONSE");
   }
+  logInfo("ai.openrouter.completion_received", {
+    configuredModel,
+    resolvedModel,
+    finishReason,
+    structuredOutput: structuredOutputRequested,
+    contentLength: firstChoice.message.content.length,
+  });
   return {
     content: firstChoice.message.content,
     provider: "OPENROUTER",
-    model,
-    structuredOutput: false,
+    model: resolvedModel,
+    structuredOutput: structuredOutputRequested,
   };
 }
 
@@ -256,7 +313,7 @@ export function createOpenRouterAiProvider(
     apiKey.length > 512 ||
     apiKey.trim() !== apiKey ||
     /\s/.test(apiKey) ||
-    model !== FREE_MODEL ||
+    !isValidModelId(model) ||
     !Number.isInteger(options.timeoutMs) ||
     options.timeoutMs < 1_000 ||
     options.timeoutMs > 60_000
@@ -270,6 +327,7 @@ export function createOpenRouterAiProvider(
     request: AiInferenceRequest,
     attempt: number,
     timeoutMs: number,
+    responseFormat: AiResponseFormat | undefined,
   ): Promise<AttemptResult> {
     if (
       !Number.isInteger(request.maxOutputTokens) ||
@@ -283,7 +341,14 @@ export function createOpenRouterAiProvider(
     const timer = setTimeout(() => abortController.abort(), timeoutMs);
     request.signal?.addEventListener("abort", onAbort, { once: true });
     if (request.signal?.aborted) abortController.abort();
+    const serializedFormat = serializeResponseFormat(responseFormat);
     try {
+      logInfo("ai.openrouter.request_start", {
+        model,
+        attempt,
+        maxOutputTokens: request.maxOutputTokens,
+        responseFormat: responseFormat?.type ?? "none",
+      });
       const response = await fetchImpl(endpoint, {
         method: "POST",
         redirect: "error",
@@ -297,12 +362,24 @@ export function createOpenRouterAiProvider(
           model,
           messages: request.messages,
           max_tokens: request.maxOutputTokens,
+          ...(serializedFormat ? { response_format: serializedFormat, temperature: 0 } : {}),
         }),
         signal: abortController.signal,
       });
       if (!response.ok) {
         const body = await readBoundedBody(response, MAX_PROVIDER_ERROR_BYTES);
         const info = body.exceeded ? {} : decodeErrorInfo(body.text);
+        if (responseFormat && isUnsupportedResponseFormatError(response.status, info)) {
+          const fallbackResponseFormat =
+            responseFormat.type === "json_schema" ? ({ type: "json_object" } as const) : null;
+          logWarn("ai.openrouter.response_format_fallback", {
+            model,
+            status: response.status,
+            from: responseFormat.type,
+            to: fallbackResponseFormat ? fallbackResponseFormat.type : "none",
+          });
+          return { fallbackResponseFormat };
+        }
         const freeModelUnavailable = response.status === 404 || isFreeModelUnavailable(info);
         const retryable =
           !freeModelUnavailable &&
@@ -310,9 +387,24 @@ export function createOpenRouterAiProvider(
           (response.status === 429 || [500, 502, 503, 504].includes(response.status));
         if (retryable) {
           const delay = retryDelay(response, attempt);
-          if (delay !== undefined) return { retryAfterMs: delay };
+          if (delay !== undefined) {
+            logWarn("ai.openrouter.retry_scheduled", {
+              model,
+              status: response.status,
+              attempt,
+              delayMs: delay,
+            });
+            return { retryAfterMs: delay };
+          }
         }
-        throw providerFailure(response.status, info);
+        const mappedError = providerFailure(response.status, info);
+        logWarn("ai.openrouter.http_error", {
+          model,
+          status: response.status,
+          errorCode: mappedError.code,
+          providerCode: info.code,
+        });
+        throw mappedError;
       }
 
       const body = await readBoundedBody(response, MAX_SUCCESS_RESPONSE_BYTES);
@@ -323,7 +415,9 @@ export function createOpenRouterAiProvider(
       } catch {
         throw new AiExplanationError("AI_INVALID_PROVIDER_RESPONSE");
       }
-      return { result: extractCompletion(decoded, model) };
+      return {
+        result: extractCompletion(decoded, model, Boolean(serializedFormat)),
+      };
     } catch (error) {
       if (error instanceof AiExplanationError) throw error;
       if (request.signal?.aborted) throw new AiExplanationError("AI_REQUEST_ABORTED");
@@ -342,12 +436,19 @@ export function createOpenRouterAiProvider(
       if (request.signal?.aborted) throw new AiExplanationError("AI_REQUEST_ABORTED");
       const deadline = Date.now() + options.timeoutMs;
       let attempt = 0;
+      let activeResponseFormat: AiResponseFormat | undefined = request.responseFormat;
+      let usedFormatFallback = false;
       while (true) {
         if (request.signal?.aborted) throw new AiExplanationError("AI_REQUEST_ABORTED");
         const remainingMs = deadline - Date.now();
         if (remainingMs <= 0) throw new AiExplanationError("AI_REQUEST_TIMEOUT");
-        const result = await sendAttempt(request, attempt, remainingMs);
+        const result = await sendAttempt(request, attempt, remainingMs, activeResponseFormat);
         if (result.result) return result.result;
+        if (result.fallbackResponseFormat !== undefined && !usedFormatFallback) {
+          usedFormatFallback = true;
+          activeResponseFormat = result.fallbackResponseFormat ?? undefined;
+          continue;
+        }
         if (result.retryAfterMs === undefined) {
           throw new AiExplanationError("AI_INVALID_PROVIDER_RESPONSE");
         }

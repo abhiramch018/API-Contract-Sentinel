@@ -8,10 +8,11 @@ import type { AiProviderFactoryOptions } from "./providerFactory";
 import { buildAiExplanationMessages } from "./promptBuilder";
 import { sanitizeExplanationInput, boundedText } from "./inputSanitizer";
 import type { SanitizedConsumerImpact } from "./inputSanitizer";
-import { parseAiModelResponse } from "./responseValidator";
+import { AI_OUTPUT_JSON_SCHEMA, parseAiModelResponse } from "./responseValidator";
 import { calculateAiInputBudget, getAiRuntimeLimits } from "./tokenBudget";
 import type { AiRuntimeLimits } from "./tokenBudget";
 import { validateAiExplanationInput } from "./validationSchema";
+import { logInfo, logWarn } from "../../utils/logger";
 import type {
   AiExplanationInput,
   AiExplanationReport,
@@ -267,32 +268,87 @@ export async function generateAiExplanation(
   const provider = options.provider ?? createConfiguredAiProvider(providerFactoryOptions);
   if (!provider) throw new AiExplanationError("AI_PROVIDER_DISABLED");
 
-  const inference = await provider.generate({
-    messages,
-    maxOutputTokens: limits.maximumOutputTokens,
-    ...(options.signal ? { signal: options.signal } : {}),
-  });
-  if (Buffer.byteLength(inference.content, "utf8") > 256 * 1024) {
-    throw new AiExplanationError("AI_OUTPUT_TOO_LARGE");
-  }
-  const modelOutput = parseAiModelResponse(inference.content);
-  const diagnostics: Array<{ code: string; message: string }> = [];
   const breakingFindings = findingsForInput(input);
-  const findingOutput = ensureModelCoverage(
-    modelOutput.findingExplanations,
-    breakingFindings.map((finding) => finding.id),
-    "breaking finding",
-    diagnostics,
-  );
   const impactRecords = input.consumerImpactReport?.impacts ?? [];
   const modelExplainedConsumers = impactRecords.filter(
     (impact) => impact.impactLevel !== "NO_KNOWN_IMPACT",
   );
-  const consumerOutput = ensureConsumerCoverage(
-    modelOutput.consumerExplanations,
-    modelExplainedConsumers.map((impact) => impact.consumerId),
-    diagnostics,
-  );
+  const responseFormat = {
+    type: "json_schema" as const,
+    jsonSchema: {
+      name: "api_contract_explanation",
+      strict: true,
+      schema: AI_OUTPUT_JSON_SCHEMA,
+    },
+  };
+
+  async function executeAttempt(
+    attemptMessages: typeof messages,
+    maxOutputTokens: number,
+  ) {
+    const inference = await provider!.generate({
+      messages: attemptMessages,
+      maxOutputTokens,
+      responseFormat,
+      ...(options.signal ? { signal: options.signal } : {}),
+    });
+    if (Buffer.byteLength(inference.content, "utf8") > 256 * 1024) {
+      throw new AiExplanationError("AI_OUTPUT_TOO_LARGE");
+    }
+    const modelOutput = parseAiModelResponse(inference.content);
+    const diagnostics: Array<{ code: string; message: string }> = [];
+    const findingOutput = ensureModelCoverage(
+      modelOutput.findingExplanations,
+      breakingFindings.map((finding) => finding.id),
+      "breaking finding",
+      diagnostics,
+    );
+    const consumerOutput = ensureConsumerCoverage(
+      modelOutput.consumerExplanations,
+      modelExplainedConsumers.map((impact) => impact.consumerId),
+      diagnostics,
+    );
+    return { inference, modelOutput, diagnostics, findingOutput, consumerOutput };
+  }
+
+  let attemptResult: Awaited<ReturnType<typeof executeAttempt>>;
+  try {
+    attemptResult = await executeAttempt(messages, limits.maximumOutputTokens);
+  } catch (error) {
+    if (
+      !(error instanceof AiExplanationError) ||
+      error.code !== "AI_INVALID_MODEL_OUTPUT" ||
+      options.signal?.aborted
+    ) {
+      throw error;
+    }
+    const repairInstruction =
+      "Your previous response failed strict JSON schema validation. Return ONLY a single raw JSON object with the exact required keys (findingExplanations, consumerExplanations, migrationRecommendations, uncertainties), no markdown code fences, no conversational text, and no extra properties.";
+    const repairMessages = [
+      ...messages,
+      { role: "user" as const, content: repairInstruction },
+    ];
+    const repairCharacters = repairMessages.reduce((sum, msg) => sum + msg.content.length, 0);
+    if (repairCharacters > limits.maximumInputCharacters) {
+      throw error;
+    }
+    logWarn("ai.explanation.repair_retry", {
+      provider: provider.provider,
+      model: provider.model,
+      diagnosticCodes: error.diagnostics.map((d) => d.code),
+    });
+    const retryTokens = Math.min(4_096, Math.max(limits.maximumOutputTokens, 1_600));
+    attemptResult = await executeAttempt(repairMessages, retryTokens);
+  }
+
+  const { inference, modelOutput, diagnostics, findingOutput, consumerOutput } = attemptResult;
+  logInfo("ai.explanation.validated", {
+    provider: inference.provider,
+    model: inference.model,
+    structuredOutput: inference.structuredOutput,
+    breakingFindings: breakingFindings.length,
+    consumerExplanations: consumerOutput.size,
+  });
   const breakingFindingIds = new Set(breakingFindings.map((finding) => finding.id));
   const migrationRecommendations = sanitizeRecommendations(
     modelOutput.migrationRecommendations,

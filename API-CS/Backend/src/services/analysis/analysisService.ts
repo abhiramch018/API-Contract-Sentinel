@@ -13,6 +13,7 @@ import { OpenApiValidationError } from "../../types/openapi";
 import { parseOpenApiSpecification } from "../openapi/openApiParser";
 import { analysisRepository } from "../../repositories/analysisRepository";
 import { AnalysisError } from "./analysisErrors";
+import { logInfo, logWarn } from "../../utils/logger";
 import { parseAnalysisCreateRequest, parseAnalysisId, parseAnalysisListQuery } from "./analysisRequestSchema";
 import type {
   AnalysisCreateResponse,
@@ -192,9 +193,21 @@ export function createAnalysisService(
           consumerImpactReport,
         });
         aiStatus = "GENERATED";
+        logInfo("analysis.ai_generated", {
+          provider: aiExplanation.provider,
+          model: aiExplanation.model,
+          breakingChanges: compatibilityReport.summary.breakingChanges,
+          totalFindings: compatibilityReport.summary.totalFindings,
+        });
       } catch (error) {
         aiStatus = aiFailureStatus(error);
         aiDiagnostics = [aiFailureDiagnostic(error)];
+        logWarn("analysis.ai_failed", {
+          aiStatus,
+          diagnosticCode: aiDiagnostics[0]?.code,
+          breakingChanges: compatibilityReport.summary.breakingChanges,
+          totalFindings: compatibilityReport.summary.totalFindings,
+        });
       }
 
       const persistenceInput: AnalysisPersistenceInput = {

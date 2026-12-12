@@ -71,12 +71,14 @@ describe("OpenRouter AI provider", () => {
     expect(JSON.stringify(body)).not.toContain("test-openrouter-key");
   });
 
-  it("rejects missing secrets, paid models, and endpoints outside the official API origin", () => {
+  it("rejects missing secrets, invalid model IDs, and endpoints outside the official API origin", () => {
     const fetchMock = vi.fn<typeof fetch>();
     for (const invalid of [
       { apiKey: "" },
       { apiKey: "test key with spaces" },
-      { model: "some/paid-model" },
+      { model: "" },
+      { model: "invalid-model-without-slash" },
+      { model: "openai/gpt 4o" },
       { baseUrl: "https://attacker.example/api/v1" },
       { baseUrl: "http://openrouter.ai/api/v1" },
       { baseUrl: "https://openrouter.ai/api/v1?key=secret" },
@@ -86,6 +88,44 @@ describe("OpenRouter AI provider", () => {
         .toThrowError(AiExplanationError);
     }
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("supports multiple valid OpenRouter models and sends structured response_format with safe fallback", async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        error: { message: "json_schema response_format is not supported by this model" },
+      }), { status: 400 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        model: "openai/gpt-4o-mini",
+        choices: [{ finish_reason: "stop", message: { content: "{}" } }],
+      }), { status: 200 }));
+
+    const provider = createOpenRouterAiProvider(providerOptions(fetchMock, {
+      model: "openai/gpt-4o-mini",
+    }));
+    const result = await provider.generate({
+      ...inferenceRequest(),
+      responseFormat: {
+        type: "json_schema",
+        jsonSchema: {
+          name: "api_contract_explanation",
+          strict: true,
+          schema: { type: "object" },
+        },
+      },
+    });
+
+    expect(result).toEqual({
+      content: "{}",
+      provider: "OPENROUTER",
+      model: "openai/gpt-4o-mini",
+      structuredOutput: true,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const firstBody = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
+    const secondBody = JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body));
+    expect(firstBody.response_format).toMatchObject({ type: "json_schema" });
+    expect(secondBody.response_format).toEqual({ type: "json_object" });
   });
 
   it("keeps the integration disabled unless explicitly enabled and rejects bad configuration", () => {
